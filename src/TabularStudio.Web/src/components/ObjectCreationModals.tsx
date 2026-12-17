@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import Editor, { type OnMount } from '@monaco-editor/react';
+import type * as Monaco from 'monaco-editor';
 import {
   X,
   Table2,
@@ -15,12 +17,164 @@ import {
   ArrowUp,
   ArrowDown,
   Folder,
+  Wand2,
+  AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n/I18nContext';
+import { registerTabularLanguages } from '../monaco/daxLanguage';
 import { UiSelect } from './UiSelect';
 import { FormatStringPicker } from './FormatStringPicker';
-import type { TabularModel } from '../types/tabular';
+import type { DaxDiagnostic, TabularModel } from '../types/tabular';
+
+/* Compact Monaco Editor with full DAX IntelliSense, live diagnostics & offline formatting for creation modals */
+const ModalFormulaEditor: React.FC<{
+  value: string;
+  onChange: (val: string) => void;
+  language: 'dax' | 'powerquery' | 'sql';
+  contextTable?: string;
+  height?: number;
+}> = ({ value, onChange, language, contextTable, height = 165 }) => {
+  const { locale, localizeDiagnostic } = useI18n();
+  const isZh = locale === 'zh-CN';
+  const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<typeof Monaco | null>(null);
+  const formatRef = useRef<() => void>(() => {});
+  const [diagnostics, setDiagnostics] = useState<DaxDiagnostic[]>([]);
+
+  const handleFormat = async () => {
+    if (language !== 'dax') return;
+    try {
+      const { formatted } = await api.formatDax(value);
+      onChange(formatted);
+    } catch { /* ignore */ }
+  };
+  formatRef.current = () => { void handleFormat(); };
+
+  useEffect(() => {
+    if (language !== 'dax') {
+      setDiagnostics([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.analyzeDax(value, contextTable);
+        setDiagnostics(res.analysis.diagnostics);
+        if (editorRef.current && monacoRef.current) {
+          const edModel = editorRef.current.getModel();
+          if (edModel) {
+            const markers: Monaco.editor.IMarkerData[] = res.analysis.diagnostics.map((d) => ({
+              startLineNumber: Math.max(1, d.line),
+              startColumn: Math.max(1, d.column),
+              endLineNumber: Math.max(1, d.line),
+              endColumn: Math.max(2, d.column + Math.max(1, d.length)),
+              message: `[${d.code}] ${localizeDiagnostic(d.code, d.message)}`,
+              severity:
+                d.severity === 'Error'
+                  ? monacoRef.current!.MarkerSeverity.Error
+                  : d.severity === 'Warning'
+                    ? monacoRef.current!.MarkerSeverity.Warning
+                    : monacoRef.current!.MarkerSeverity.Info,
+            }));
+            monacoRef.current.editor.setModelMarkers(edModel, 'dax-modal-analyzer', markers);
+          }
+        }
+      } catch { /* ignore transient typing errors */ }
+    }, 260);
+    return () => clearTimeout(timer);
+  }, [value, language, contextTable, locale, localizeDiagnostic]);
+
+  const handleMount: OnMount = (editor, monaco) => {
+    registerTabularLanguages(monaco);
+    monaco.editor.setTheme('tabular-studio-dark');
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF, () => {
+      formatRef.current();
+    });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div
+        style={{
+          height,
+          border: '1px solid var(--border-strong)',
+          borderRadius: 5,
+          overflow: 'hidden',
+          background: '#0f1117',
+        }}
+      >
+        <Editor
+          height="100%"
+          language={language}
+          value={value}
+          onChange={(v) => onChange(v ?? '')}
+          onMount={handleMount}
+          theme="tabular-studio-dark"
+          options={{
+            minimap: { enabled: false },
+            fontSize: 13,
+            fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
+            lineNumbers: 'on',
+            lineNumbersMinChars: 3,
+            glyphMargin: false,
+            folding: false,
+            scrollBeyondLastLine: false,
+            automaticLayout: true,
+            wordWrap: 'on',
+            fixedOverflowWidgets: true,
+            quickSuggestions: { other: true, comments: false, strings: false },
+            suggestOnTriggerCharacters: true,
+            padding: { top: 6, bottom: 6 },
+            tabSize: 4,
+          }}
+        />
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, minHeight: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0, overflow: 'hidden' }}>
+          {language === 'dax' && diagnostics.length > 0 ? (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 11,
+                color: diagnostics[0].severity === 'Error' ? '#ff7b72' : '#e5c07b',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+              title={diagnostics.map((d) => `[${d.code}] ${localizeDiagnostic(d.code, d.message)}`).join('\n')}
+            >
+              {diagnostics[0].severity === 'Error' ? <AlertCircle size={12} /> : <AlertTriangle size={12} />}
+              [{diagnostics[0].code}] {localizeDiagnostic(diagnostics[0].code, diagnostics[0].message)}
+              {diagnostics.length > 1 ? ` (+${diagnostics.length - 1})` : ''}
+            </span>
+          ) : (
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              {language === 'dax'
+                ? (isZh ? '支持 DAX 函数、表/列/度量值智能提示（输入 [、\' 或按 Ctrl+Space 触发）' : 'DAX IntelliSense active (type [, \', or press Ctrl+Space)')
+                : (isZh ? 'Monaco 语法高亮编辑器' : 'Monaco syntax-highlighted editor')}
+            </span>
+          )}
+        </div>
+        {language === 'dax' && (
+          <button
+            type="button"
+            className="btn"
+            style={{ height: 21, fontSize: 11, padding: '0 6px', flexShrink: 0 }}
+            title="Ctrl+Shift+F"
+            onClick={() => void handleFormat()}
+          >
+            <Wand2 size={11} color="#2ea8ff" /> {isZh ? '格式化' : 'Format'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export type ObjectModalSpec =
   | { kind: 'rename'; objectId: string; currentName: string }
@@ -264,16 +418,28 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
   };
 
   const meta = titleMap[spec.kind];
+  const hasFormulaEditor =
+    spec.kind === 'measure' ||
+    (spec.kind === 'column' && isCalculated) ||
+    spec.kind === 'calcitem' ||
+    spec.kind === 'partition' ||
+    spec.kind === 'udf' ||
+    spec.kind === 'expression';
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card"
-        style={{ width: spec.kind === 'rename' || spec.kind === 'batch-folder' ? 420 : 540 }}
+        style={{ width: spec.kind === 'rename' || spec.kind === 'batch-folder' ? 420 : hasFormulaEditor ? 660 : 540 }}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') onClose();
-          if (e.key === 'Enter' && (e.target as HTMLElement)?.tagName !== 'TEXTAREA') {
+          const targetEl = e.target as HTMLElement | null;
+          const inMonaco = targetEl?.closest('.monaco-editor') !== null;
+          if (e.key === 'Escape') {
+            if (!inMonaco) onClose();
+            return;
+          }
+          if (e.key === 'Enter' && !inMonaco && targetEl?.tagName !== 'TEXTAREA') {
             e.preventDefault();
             submit();
           }
@@ -386,7 +552,13 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                     <button type="button" className="btn" style={{ height: 20, fontSize: 10.5, padding: '0 6px' }} onClick={() => setExpression('DIVIDE([Numerator], [Denominator])')}>DIVIDE</button>
                   </div>
                 </div>
-                <textarea className="input mono" rows={4} style={{ width: '100%' }} value={expression} onChange={(e) => setExpression(e.target.value)} />
+                <ModalFormulaEditor
+                  value={expression}
+                  onChange={setExpression}
+                  language="dax"
+                  contextTable={tableName}
+                  height={175}
+                />
               </div>
             </>
           )}
@@ -427,7 +599,13 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
               {isCalculated ? (
                 <div>
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>{isZh ? 'DAX 计算列公式' : 'DAX Expression'}</div>
-                  <textarea className="input mono" rows={3} style={{ width: '100%' }} value={expression} onChange={(e) => setExpression(e.target.value)} />
+                  <ModalFormulaEditor
+                    value={expression}
+                    onChange={setExpression}
+                    language="dax"
+                    contextTable={tableName}
+                    height={150}
+                  />
                 </div>
               ) : (
                 <div>
@@ -504,7 +682,13 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
             <>
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>{isZh ? 'DAX 表达式（使用 SELECTEDMEASURE()）' : 'DAX Expression (using SELECTEDMEASURE())'}</div>
-                <textarea className="input mono" rows={4} style={{ width: '100%' }} value={expression} onChange={(e) => setExpression(e.target.value)} />
+                <ModalFormulaEditor
+                  value={expression}
+                  onChange={setExpression}
+                  language="dax"
+                  contextTable={tableName}
+                  height={155}
+                />
               </div>
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>{isZh ? '动态格式字符串表达式（可选，如 "+0.0%;-0.0%;0.0%"）' : 'Dynamic Format String Expression (optional)'}</div>
@@ -562,7 +746,13 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
               )}
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>{isZh ? '分区查询 / M / DAX 表达式' : 'Partition Expression'}</div>
-                <textarea className="input mono" rows={4} style={{ width: '100%' }} value={expression} onChange={(e) => setExpression(e.target.value)} />
+                <ModalFormulaEditor
+                  value={expression}
+                  onChange={setExpression}
+                  language={partSourceType === 'Calculated' ? 'dax' : partSourceType === 'M' ? 'powerquery' : 'sql'}
+                  contextTable={tableName}
+                  height={155}
+                />
               </div>
             </>
           )}
@@ -596,7 +786,12 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>
                   {spec.kind === 'udf' ? (isZh ? 'DAX 函数体' : 'DAX Function Body') : (isZh ? 'Power Query (M) 表达式' : 'Power Query (M) Expression')}
                 </div>
-                <textarea className="input mono" rows={4} style={{ width: '100%' }} value={expression} onChange={(e) => setExpression(e.target.value)} />
+                <ModalFormulaEditor
+                  value={expression}
+                  onChange={setExpression}
+                  language={spec.kind === 'udf' ? 'dax' : 'powerquery'}
+                  height={155}
+                />
               </div>
               <div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 4 }}>{isZh ? '描述（可选）' : 'Description (optional)'}</div>

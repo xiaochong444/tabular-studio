@@ -80,8 +80,9 @@ public sealed class DaxController : ControllerBase
         foreach (var t in model.Tables)
         {
             var qt = t.Name.Contains(' ') ? $"'{t.Name}'" : t.Name;
-            items.Add(new { label = t.Name, kind = "Table", insertText = qt, detail = $"Table ({t.Columns.Count} cols)" });
-            foreach (var c in t.Columns)
+            var userCols = t.Columns.Where(c => c.ColumnType != ColumnType.RowNumber && !c.Name.StartsWith("RowNumber-", StringComparison.OrdinalIgnoreCase)).ToList();
+            items.Add(new { label = t.Name, kind = "Table", insertText = qt, detail = $"Table ({userCols.Count} cols)" });
+            foreach (var c in userCols)
                 items.Add(new { label = $"{qt}[{c.Name}]", kind = "Column", insertText = $"{qt}[{c.Name}]", detail = $"{c.DataType} Column" });
             foreach (var m in t.Measures)
                 items.Add(new { label = $"[{m.Name}]", kind = "Measure", insertText = $"[{m.Name}]", detail = $"Measure ({t.Name})" });

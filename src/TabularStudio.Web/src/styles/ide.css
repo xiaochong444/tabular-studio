@@ -1236,3 +1236,11 @@ button, input, select, textarea {
     animation-duration: 0.01ms !important;
   }
 }
+
+/* Ensure Monaco IntelliSense / hover popups inside modals always float above .modal-backdrop (z-index: 1000) */
+.modal-card .monaco-editor .overflowingContentWidgets,
+.modal-card .monaco-editor .suggest-widget,
+.modal-card .monaco-editor .monaco-hover,
+.modal-card .monaco-editor .parameter-hints-widget {
+  z-index: 2500 !important;
+}
