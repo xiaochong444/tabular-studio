@@ -1,10 +1,16 @@
 import type * as Monaco from 'monaco-editor';
+import { BUILTIN_DAX_SNIPPETS, findDaxFunctionDoc, loadCustomSnippets } from '../data/daxCatalog';
 
 let registered = false;
+let activeCompatLevel = 1600;
 let completionItemsCache: { label: string; kind: string; insertText: string; detail: string }[] = [];
 
 export function setDaxCompletionItems(items: { label: string; kind: string; insertText: string; detail: string }[]) {
   completionItemsCache = items;
+}
+
+export function setDaxModelCompatibilityLevel(compatLevel: number) {
+  activeCompatLevel = compatLevel > 0 ? compatLevel : 1600;
 }
 
 export function registerTabularLanguages(monaco: typeof Monaco) {
@@ -125,6 +131,8 @@ export function registerTabularLanguages(monaco: typeof Monaco) {
           range = quoteRange;
         }
 
+        const fnDoc = item.kind === 'Function' ? findDaxFunctionDoc(item.label) : undefined;
+
         return {
           label: item.label,
           kind: item.kind === 'Function'
@@ -138,13 +146,67 @@ export function registerTabularLanguages(monaco: typeof Monaco) {
           insertTextRules: item.insertText.includes('$1')
             ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
             : undefined,
-          detail: item.detail,
+          detail: fnDoc ? fnDoc.syntax : item.detail,
+          documentation: fnDoc
+            ? { value: `**${fnDoc.name}** (${fnDoc.returns})\n\n${fnDoc.summaryZh}\n\n*${fnDoc.summaryEn}*` }
+            : undefined,
           range,
         };
       });
 
+      // Append built-in & custom DAX code snippets compatible with current model CompatibilityLevel
+      if (!colRange && !bracketRange && !quoteRange) {
+        const allSnippets = [...loadCustomSnippets(), ...BUILTIN_DAX_SNIPPETS].filter(
+          (s) => s.isCustom || s.minCompatLevel <= activeCompatLevel,
+        );
+        for (const snip of allSnippets) {
+          suggestions.push({
+            label: `${snip.prefix} — ${snip.titleZh}`,
+            filterText: `${snip.prefix} ${snip.titleZh} ${snip.titleEn}`,
+            kind: monaco.languages.CompletionItemKind.Snippet,
+            insertText: snip.code,
+            detail: `DAX Snippet (CL ${snip.minCompatLevel}+) · ${snip.titleEn}`,
+            documentation: {
+              value: `${snip.descZh}\n\n\`\`\`dax\n${snip.code}\n\`\`\``,
+            },
+            range: defaultRange,
+          });
+        }
+      }
+
       return { suggestions };
     }
+  });
+
+  // Register rich hover documentation for built-in DAX functions
+  monaco.languages.registerHoverProvider('dax', {
+    provideHover: (model, position) => {
+      const word = model.getWordAtPosition(position);
+      if (!word) return null;
+      const doc = findDaxFunctionDoc(word.word);
+      if (!doc) return null;
+      const parts: Monaco.IMarkdownString[] = [
+        { value: `**\`${doc.syntax}\`**  _(${doc.returns} · CL ${doc.minCompatLevel}+)_` },
+        { value: `${doc.summaryZh}\n\n*${doc.summaryEn}*` },
+        { value: `**参数 / Params:** ${doc.paramsZh}` },
+      ];
+      if (doc.minCompatLevel > activeCompatLevel) {
+        parts.push({ value: `> ⚠️ **兼容级别警告**：该函数需要 \`CL ${doc.minCompatLevel}+\`，高于当前模型兼容级别 \`CL ${activeCompatLevel}\`！` });
+      }
+      if (doc.pitfallZh) {
+        parts.push({ value: `> 💡 ${doc.pitfallZh}` });
+      }
+      parts.push({ value: `\`\`\`dax\n${doc.example}\n\`\`\`` });
+      return {
+        range: {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: word.startColumn,
+          endColumn: word.endColumn,
+        },
+        contents: parts,
+      };
+    },
   });
 
   // Define crisp precision IDE dark theme

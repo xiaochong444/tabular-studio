@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import Editor from '@monaco-editor/react';
-import { Play, Package, Download, Trash2, GitMerge, Globe, Eye, FileCode2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import Editor, { type OnMount } from '@monaco-editor/react';
+import type * as Monaco from 'monaco-editor';
+import { Play, Package, Download, Trash2, GitMerge, Globe, Eye, FileCode2, BookOpen, Code2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n/I18nContext';
+import { registerTabularLanguages } from '../monaco/daxLanguage';
 import { UiSelect } from './UiSelect';
+import { DaxReferenceDrawer } from './DaxReferenceDrawer';
 import type { DaxPackageInfo, QueryResultTable, TabularModel } from '../types/tabular';
 
 /* 1. DAX Query & Table Data Preview */
@@ -13,7 +16,10 @@ export const DaxQueryWorkspace: React.FC<{
   autoPreviewTable?: string | null;
   onPreviewConsumed?: () => void;
 }> = ({ model, connectedServer, autoPreviewTable, onPreviewConsumed }) => {
-  const { t, fmt } = useI18n();
+  const { locale, t, fmt } = useI18n();
+  const isZh = locale === 'zh-CN';
+  const queryEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'functions' | 'snippets' | null>(null);
   const buildDefaultQuery = (m: TabularModel) => {
     const dimCol = m.tables
       .filter((tb) => !tb.calculationGroup)
@@ -79,7 +85,19 @@ export const DaxQueryWorkspace: React.FC<{
             {connectedServer ? fmt(t.connectedTo, connectedServer) : t.offlineQueryHint}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 5 }}>
+          <button
+            className={`btn ${drawerTab === 'functions' ? 'btn-primary' : ''}`}
+            onClick={() => setDrawerTab((cur) => (cur === 'functions' ? null : 'functions'))}
+          >
+            <BookOpen size={13} color={drawerTab === 'functions' ? undefined : '#e5c07b'} /> {isZh ? '函数速查' : 'Functions'}
+          </button>
+          <button
+            className={`btn ${drawerTab === 'snippets' ? 'btn-primary' : ''}`}
+            onClick={() => setDrawerTab((cur) => (cur === 'snippets' ? null : 'snippets'))}
+          >
+            <Code2 size={13} color={drawerTab === 'snippets' ? undefined : '#3fb950'} /> {isZh ? '常用片段' : 'Snippets'}
+          </button>
           <UiSelect
             value=""
             placeholder={t.previewTableOpt}
@@ -93,40 +111,74 @@ export const DaxQueryWorkspace: React.FC<{
         </div>
       </div>
 
-      <div style={{ height: '42%', minHeight: 160 }}>
-        <Editor
-          height="100%"
-          language="dax"
-          theme="tabular-studio-dark"
-          value={query}
-          onChange={(v) => setQuery(v ?? '')}
-          options={{ minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }}
-        />
-      </div>
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ height: '44%', minHeight: 160 }}>
+            <Editor
+              height="100%"
+              language="dax"
+              theme="tabular-studio-dark"
+              value={query}
+              onChange={(v) => setQuery(v ?? '')}
+              onMount={((ed, monaco) => {
+                registerTabularLanguages(monaco);
+                monaco.editor.setTheme('tabular-studio-dark');
+                queryEditorRef.current = ed;
+              }) as OnMount}
+              options={{ minimap: { enabled: false }, fontSize: 13, automaticLayout: true, scrollBeyondLastLine: false }}
+            />
+          </div>
 
-      <div style={{ flex: 1, minHeight: 0, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column' }}>
-        <div className="panel-header" style={{ height: 30 }}>
-          <span>{t.queryResults} {result ? `(${result.totalRowsReturned} · ${result.elapsedMilliseconds}ms)` : ''}</span>
+          <div style={{ flex: 1, minHeight: 0, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column' }}>
+            <div className="panel-header" style={{ height: 30 }}>
+              <span>{t.queryResults} {result ? `(${result.totalRowsReturned} · ${result.elapsedMilliseconds}ms)` : ''}</span>
+            </div>
+            <div className="panel-scroll">
+              {error && <div className="sev-error" style={{ padding: 12 }}>{error}</div>}
+              {result && (
+                <table className="data-table">
+                  <thead>
+                    <tr>{result.columns.map((c, i) => <th key={i}>{c}</th>)}</tr>
+                  </thead>
+                  <tbody>
+                    {result.rows.length === 0 ? (
+                      <tr><td colSpan={Math.max(1, result.columns.length)} style={{ color: 'var(--text-muted)', padding: 14 }}>{t.noRowsMsg}</td></tr>
+                    ) : (
+                      result.rows.map((row, ri) => (
+                        <tr key={ri}>{row.map((cell, ci) => <td key={ci} className="mono">{cell === null ? '' : String(cell)}</td>)}</tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
         </div>
-        <div className="panel-scroll">
-          {error && <div className="sev-error" style={{ padding: 12 }}>{error}</div>}
-          {result && (
-            <table className="data-table">
-              <thead>
-                <tr>{result.columns.map((c, i) => <th key={i}>{c}</th>)}</tr>
-              </thead>
-              <tbody>
-                {result.rows.length === 0 ? (
-                  <tr><td colSpan={Math.max(1, result.columns.length)} style={{ color: 'var(--text-muted)', padding: 14 }}>{t.noRowsMsg}</td></tr>
-                ) : (
-                  result.rows.map((row, ri) => (
-                    <tr key={ri}>{row.map((cell, ci) => <td key={ci} className="mono">{cell === null ? '' : String(cell)}</td>)}</tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
+
+        {drawerTab && (
+          <div style={{ width: 370, flexShrink: 0, height: '100%' }}>
+            <DaxReferenceDrawer
+              initialTab={drawerTab}
+              compatibilityLevel={model.compatibilityLevel}
+              currentCode={query}
+              onInsert={(snippet) => {
+                const ed = queryEditorRef.current;
+                const sel = ed?.getSelection();
+                if (ed && sel) {
+                  ed.executeEdits('dax-query-ref', [{ range: sel, text: snippet, forceMoveMarkers: true }]);
+                  ed.focus();
+                } else {
+                  setQuery((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+                }
+              }}
+              onReplace={(snippet) => {
+                setQuery(snippet);
+                queryEditorRef.current?.focus();
+              }}
+              onClose={() => setDrawerTab(null)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -134,7 +186,10 @@ export const DaxQueryWorkspace: React.FC<{
 
 /* 2. Batch DAX Script Workspace */
 export const DaxBatchScriptWorkspace: React.FC<{ model: TabularModel; onApplied: () => Promise<void> }> = ({ model, onApplied }) => {
-  const { t, fmt } = useI18n();
+  const { locale, t, fmt } = useI18n();
+  const isZh = locale === 'zh-CN';
+  const queryEditorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [drawerTab, setDrawerTab] = useState<'functions' | 'snippets' | null>(null);
   const [tableName, setTableName] = useState(model.tables[0]?.name ?? 'Sales');
   const [script, setScript] = useState('');
   const [status, setStatus] = useState('');

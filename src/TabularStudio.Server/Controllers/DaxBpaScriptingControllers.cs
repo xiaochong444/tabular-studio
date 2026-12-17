@@ -69,10 +69,15 @@ public sealed class DaxController : ControllerBase
     public IActionResult GetCompletions()
     {
         var model = _session.GetCurrentModel();
+        var modelCl = model.CompatibilityLevel > 0 ? model.CompatibilityLevel : 1600;
         var items = new List<object>();
 
         foreach (var fn in DaxBuiltInFunctions.Catalog.OrderBy(x => x))
+        {
+            if (!DaxBuiltInFunctions.IsSupportedAt(fn, modelCl))
+                continue;
             items.Add(new { label = fn, kind = "Function", insertText = fn + "($1)", detail = "DAX Function" });
+        }
 
         foreach (var udf in model.Functions)
             items.Add(new { label = udf.Name, kind = "Function", insertText = udf.Name + "($1)", detail = udf.Description ?? "DAX UDF" });

@@ -380,5 +380,28 @@ public sealed class Phase2ComprehensiveTests : IClassFixture<WebApplicationFacto
         var fixAllResp = await client.PostAsync("/api/bpa/fix-all", null);
         Assert.Equal(HttpStatusCode.OK, fixAllResp.StatusCode);
         Assert.Contains("fixedCount", await fixAllResp.Content.ReadAsStringAsync());
+
+        // 8. Verify DAX completions & semantic diagnostics honor model CompatibilityLevel (CL 1500 hides CL 1600 window functions)
+        var modelId = modelEl.GetProperty("id").GetString()!;
+        var set1500Resp = await client.PutAsync($"/api/model/object/{modelId}",
+            new StringContent(JsonSerializer.Serialize(new Dictionary<string, object?> { ["compatibilityLevel"] = 1500 }), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, set1500Resp.StatusCode);
+
+        var comp1500 = await client.GetStringAsync("/api/dax/completions");
+        Assert.DoesNotContain("\"label\":\"OFFSET\"", comp1500);
+        Assert.DoesNotContain("\"label\":\"WINDOW\"", comp1500);
+        Assert.Contains("\"label\":\"REMOVEFILTERS\"", comp1500);
+
+        var diag1500Resp = await client.PostAsync("/api/dax/analyze",
+            new StringContent(JsonSerializer.Serialize(new { expression = "CALCULATE([Sales Amount], OFFSET(-1))" }), Encoding.UTF8, "application/json"));
+        Assert.Contains("DAX109", await diag1500Resp.Content.ReadAsStringAsync());
+
+        var set1600Resp = await client.PutAsync($"/api/model/object/{modelId}",
+            new StringContent(JsonSerializer.Serialize(new Dictionary<string, object?> { ["compatibilityLevel"] = 1600 }), Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, set1600Resp.StatusCode);
+
+        var comp1600 = await client.GetStringAsync("/api/dax/completions");
+        Assert.Contains("\"label\":\"OFFSET\"", comp1600);
+        Assert.Contains("\"label\":\"WINDOW\"", comp1600);
     }
 }

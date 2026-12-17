@@ -20,12 +20,14 @@ import {
   Wand2,
   AlertCircle,
   AlertTriangle,
+  BookOpen,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { useI18n } from '../i18n/I18nContext';
 import { registerTabularLanguages } from '../monaco/daxLanguage';
 import { UiSelect } from './UiSelect';
 import { FormatStringPicker } from './FormatStringPicker';
+import { DaxReferenceDrawer } from './DaxReferenceDrawer';
 import type { DaxDiagnostic, TabularModel } from '../types/tabular';
 
 /* Compact Monaco Editor with full DAX IntelliSense, live diagnostics & offline formatting for creation modals */
@@ -34,14 +36,29 @@ const ModalFormulaEditor: React.FC<{
   onChange: (val: string) => void;
   language: 'dax' | 'powerquery' | 'sql';
   contextTable?: string;
+  compatibilityLevel?: number;
   height?: number;
-}> = ({ value, onChange, language, contextTable, height = 165 }) => {
+}> = ({ value, onChange, language, contextTable, compatibilityLevel = 1600, height = 165 }) => {
   const { locale, localizeDiagnostic } = useI18n();
   const isZh = locale === 'zh-CN';
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
   const formatRef = useRef<() => void>(() => {});
   const [diagnostics, setDiagnostics] = useState<DaxDiagnostic[]>([]);
+  const [pickerTab, setPickerTab] = useState<'functions' | 'snippets' | null>(null);
+
+  const insertSnippetAtCursor = (snippet: string) => {
+    const ed = editorRef.current;
+    if (ed) {
+      const sel = ed.getSelection();
+      if (sel) {
+        ed.executeEdits('dax-modal-ref', [{ range: sel, text: snippet, forceMoveMarkers: true }]);
+        ed.focus();
+        return;
+      }
+    }
+    onChange(value && value.trim() !== '0' ? `${value}\n${snippet}` : snippet);
+  };
 
   const handleFormat = async () => {
     if (language !== 'dax') return;
@@ -161,17 +178,48 @@ const ModalFormulaEditor: React.FC<{
           )}
         </div>
         {language === 'dax' && (
-          <button
-            type="button"
-            className="btn"
-            style={{ height: 21, fontSize: 11, padding: '0 6px', flexShrink: 0 }}
-            title="Ctrl+Shift+F"
-            onClick={() => void handleFormat()}
-          >
-            <Wand2 size={11} color="#2ea8ff" /> {isZh ? '格式化' : 'Format'}
-          </button>
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className={`btn ${pickerTab === 'functions' ? 'btn-primary' : ''}`}
+              style={{ height: 21, fontSize: 11, padding: '0 6px' }}
+              onClick={() => setPickerTab((cur) => (cur === 'functions' ? null : 'functions'))}
+            >
+              <BookOpen size={11} color={pickerTab === 'functions' ? undefined : '#e5c07b'} /> {isZh ? '函数速查' : 'Docs'}
+            </button>
+            <button
+              type="button"
+              className={`btn ${pickerTab === 'snippets' ? 'btn-primary' : ''}`}
+              style={{ height: 21, fontSize: 11, padding: '0 6px' }}
+              onClick={() => setPickerTab((cur) => (cur === 'snippets' ? null : 'snippets'))}
+            >
+              <Code2 size={11} color={pickerTab === 'snippets' ? undefined : '#3fb950'} /> {isZh ? '常用片段' : 'Snippets'}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ height: 21, fontSize: 11, padding: '0 6px' }}
+              title="Ctrl+Shift+F"
+              onClick={() => void handleFormat()}
+            >
+              <Wand2 size={11} color="#2ea8ff" /> {isZh ? '格式化' : 'Format'}
+            </button>
+          </div>
         )}
       </div>
+      {language === 'dax' && pickerTab && (
+        <div style={{ height: 250, marginTop: 2 }}>
+          <DaxReferenceDrawer
+            initialTab={pickerTab}
+            compatibilityLevel={compatibilityLevel}
+            currentCode={value}
+            compact
+            onInsert={insertSnippetAtCursor}
+            onReplace={(snippet) => { onChange(snippet); editorRef.current?.focus(); }}
+            onClose={() => setPickerTab(null)}
+          />
+        </div>
+      )}
     </div>
   );
 };
@@ -557,6 +605,7 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                   onChange={setExpression}
                   language="dax"
                   contextTable={tableName}
+                  compatibilityLevel={model.compatibilityLevel}
                   height={175}
                 />
               </div>
@@ -604,6 +653,7 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                     onChange={setExpression}
                     language="dax"
                     contextTable={tableName}
+                    compatibilityLevel={model.compatibilityLevel}
                     height={150}
                   />
                 </div>
@@ -687,6 +737,7 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                   onChange={setExpression}
                   language="dax"
                   contextTable={tableName}
+                  compatibilityLevel={model.compatibilityLevel}
                   height={155}
                 />
               </div>
@@ -751,6 +802,7 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                   onChange={setExpression}
                   language={partSourceType === 'Calculated' ? 'dax' : partSourceType === 'M' ? 'powerquery' : 'sql'}
                   contextTable={tableName}
+                  compatibilityLevel={model.compatibilityLevel}
                   height={155}
                 />
               </div>
@@ -790,6 +842,7 @@ export const ObjectCreationModal: React.FC<Props> = ({ spec, model, onClose, onD
                   value={expression}
                   onChange={setExpression}
                   language={spec.kind === 'udf' ? 'dax' : 'powerquery'}
+                  compatibilityLevel={model.compatibilityLevel}
                   height={155}
                 />
               </div>

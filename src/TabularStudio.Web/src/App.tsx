@@ -29,7 +29,7 @@ import {
 import { api } from './api/client';
 import { useI18n } from './i18n/I18nContext';
 import type { HelpJumpTarget } from './i18n/helpDocs';
-import { setDaxCompletionItems } from './monaco/daxLanguage';
+import { setDaxCompletionItems, setDaxModelCompatibilityLevel } from './monaco/daxLanguage';
 import { TomExplorer, type TomContextActions } from './components/TomExplorer';
 import { DiagramView } from './components/DiagramView';
 import { ExpressionWorkspace } from './components/ExpressionWorkspace';
@@ -167,6 +167,7 @@ export const App: React.FC = () => {
   const refreshModel = useCallback(async () => {
     const ws = await api.getModel();
     setWorkspace(ws);
+    setDaxModelCompatibilityLevel(ws.model.compatibilityLevel);
     try {
       const [items, macroList] = await Promise.all([api.getDaxCompletions(), api.listMacros()]);
       setDaxCompletionItems(items);
@@ -183,6 +184,13 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshModel();
   }, [refreshModel]);
+
+  // Keep DAX IntelliSense completions & Monaco compatibility level synced immediately when CL changes
+  useEffect(() => {
+    if (!workspace?.model) return;
+    setDaxModelCompatibilityLevel(workspace.model.compatibilityLevel);
+    api.getDaxCompletions().then(setDaxCompletionItems).catch(() => {});
+  }, [workspace?.model.compatibilityLevel, workspace?.model.id]);
 
   // Lightweight auto-sync when external MCP agents modify the live model
   useEffect(() => {

@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Editor, { type OnMount } from '@monaco-editor/react';
 import type * as Monaco from 'monaco-editor';
-import { Sparkles, Save, Wand2, AlertCircle, AlertTriangle, Info } from 'lucide-react';
+import { Sparkles, Save, Wand2, AlertCircle, AlertTriangle, Info, BookOpen, Code2 } from 'lucide-react';
 import { api } from '../api/client';
 import { registerTabularLanguages } from '../monaco/daxLanguage';
 import { useI18n } from '../i18n/I18nContext';
+import { DaxReferenceDrawer } from './DaxReferenceDrawer';
 import type { DaxCodeAction, DaxDiagnostic, SelectedItem, TabularModel } from '../types/tabular';
 
 interface Props {
@@ -55,6 +56,7 @@ export const ExpressionWorkspace: React.FC<Props> = ({ model, selected, onSaveEx
   const [diagnostics, setDiagnostics] = useState<DaxDiagnostic[]>([]);
   const [codeActions, setCodeActions] = useState<DaxCodeAction[]>([]);
   const [saving, setSaving] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'functions' | 'snippets' | null>(null);
   const saveActionRef = useRef<() => void>(() => {});
   const formatActionRef = useRef<() => void>(() => {});
 
@@ -138,10 +140,70 @@ export const ExpressionWorkspace: React.FC<Props> = ({ model, selected, onSaveEx
   saveActionRef.current = () => { void handleSave(); };
   formatActionRef.current = () => { void handleFormat(); };
 
+  const insertAtCursor = (snippet: string) => {
+    const ed = editorRef.current;
+    if (ed) {
+      const sel = ed.getSelection();
+      if (sel) {
+        ed.executeEdits('dax-reference', [{ range: sel, text: snippet, forceMoveMarkers: true }]);
+        ed.focus();
+        setDirty(true);
+        return;
+      }
+    }
+    setCode((prev) => (prev ? `${prev}\n${snippet}` : snippet));
+    setDirty(true);
+  };
+
+  const replaceEditorCode = (snippet: string) => {
+    setCode(snippet);
+    setDirty(true);
+    editorRef.current?.focus();
+  };
+
+  const toggleDrawer = (tab: 'functions' | 'snippets') => {
+    setDrawerTab((cur) => (cur === tab ? null : tab));
+  };
+
   if (!target) {
     return (
-      <div style={{ padding: 24, color: 'var(--text-secondary)' }}>
-        {t.selectExpressionHint}
+      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        <div className="panel-header" style={{ background: 'var(--bg-elevated)' }}>
+          <span style={{ color: 'var(--text-secondary)', fontSize: 12.5 }}>
+            {locale === 'zh-CN' ? 'DAX / M 表达式编辑器' : 'DAX / M Expression Editor'}
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              className={`btn ${drawerTab === 'functions' ? 'btn-primary' : ''}`}
+              onClick={() => toggleDrawer('functions')}
+            >
+              <BookOpen size={13} color={drawerTab === 'functions' ? undefined : '#e5c07b'} />
+              {locale === 'zh-CN' ? 'DAX 函数速查' : 'DAX Reference'}
+            </button>
+            <button
+              className={`btn ${drawerTab === 'snippets' ? 'btn-primary' : ''}`}
+              onClick={() => toggleDrawer('snippets')}
+            >
+              <Code2 size={13} color={drawerTab === 'snippets' ? undefined : '#3fb950'} />
+              {locale === 'zh-CN' ? 'DAX 常用片段' : 'DAX Snippets'}
+            </button>
+          </div>
+        </div>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          <div style={{ flex: 1, padding: 24, color: 'var(--text-secondary)' }}>
+            {t.selectExpressionHint}
+          </div>
+          {drawerTab && (
+            <div style={{ width: 380, flexShrink: 0, height: '100%' }}>
+              <DaxReferenceDrawer
+                initialTab={drawerTab}
+                compatibilityLevel={model.compatibilityLevel}
+                onInsert={(snippet) => navigator.clipboard?.writeText(snippet).catch(() => {})}
+                onClose={() => setDrawerTab(null)}
+              />
+            </div>
+          )}
+        </div>
       </div>
     );
   }
@@ -150,15 +212,33 @@ export const ExpressionWorkspace: React.FC<Props> = ({ model, selected, onSaveEx
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       {/* Editor Toolbar */}
       <div className="panel-header" style={{ background: 'var(--bg-elevated)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="mono">{target.title}</span>
-          {dirty && <span style={{ color: 'var(--warning)', fontSize: 12 }}>● {t.unsaved}</span>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{target.title}</span>
+          {dirty && <span style={{ color: 'var(--warning)', fontSize: 12, flexShrink: 0 }}>● {t.unsaved}</span>}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
           {target.lang === 'dax' && (
-            <button className="btn" title="Ctrl+Shift+F" onClick={handleFormat}>
-              <Wand2 size={13} /> {t.formatDaxOffline}
-            </button>
+            <>
+              <button
+                className={`btn ${drawerTab === 'functions' ? 'btn-primary' : ''}`}
+                title={locale === 'zh-CN' ? '打开/收起 DAX 函数速查手册' : 'Toggle DAX Function Quick Reference'}
+                onClick={() => toggleDrawer('functions')}
+              >
+                <BookOpen size={13} color={drawerTab === 'functions' ? undefined : '#e5c07b'} />
+                {locale === 'zh-CN' ? '函数速查' : 'Functions'}
+              </button>
+              <button
+                className={`btn ${drawerTab === 'snippets' ? 'btn-primary' : ''}`}
+                title={locale === 'zh-CN' ? '打开/收起 DAX 常用代码片段库' : 'Toggle DAX Common Snippets'}
+                onClick={() => toggleDrawer('snippets')}
+              >
+                <Code2 size={13} color={drawerTab === 'snippets' ? undefined : '#3fb950'} />
+                {locale === 'zh-CN' ? '常用片段' : 'Snippets'}
+              </button>
+              <button className="btn" title="Ctrl+Shift+F" onClick={handleFormat}>
+                <Wand2 size={13} /> {t.formatDaxOffline}
+              </button>
+            </>
           )}
           <button className="btn btn-primary" title="Ctrl+S" disabled={!dirty || saving} onClick={handleSave}>
             <Save size={13} /> {saving ? t.saving : `${t.applyToModel} (Ctrl+S)`}
@@ -193,45 +273,62 @@ export const ExpressionWorkspace: React.FC<Props> = ({ model, selected, onSaveEx
         </div>
       )}
 
-      {/* Monaco Editor */}
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <Editor
-          height="100%"
-          language={target.lang}
-          theme="tabular-studio-dark"
-          value={code}
-          onChange={(v) => {
-            setCode(v ?? '');
-            setDirty(true);
-          }}
-          onMount={handleMount}
-          options={{
-            minimap: { enabled: false },
-            fontFamily: 'Cascadia Code, JetBrains Mono, Consolas, monospace',
-            fontSize: 13.5,
-            lineHeight: 22,
-            tabSize: 4,
-            automaticLayout: true,
-            scrollBeyondLastLine: false,
-            wordWrap: 'on',
-          }}
-        />
-      </div>
+      {/* Main Split: Monaco Editor + Optional DAX Reference / Snippets Drawer */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <div style={{ flex: 1, minHeight: 0 }}>
+            <Editor
+              height="100%"
+              language={target.lang}
+              theme="tabular-studio-dark"
+              value={code}
+              onChange={(v) => {
+                setCode(v ?? '');
+                setDirty(true);
+              }}
+              onMount={handleMount}
+              options={{
+                minimap: { enabled: false },
+                fontFamily: 'Cascadia Code, JetBrains Mono, Consolas, monospace',
+                fontSize: 13.5,
+                lineHeight: 22,
+                tabSize: 4,
+                automaticLayout: true,
+                scrollBeyondLastLine: false,
+                wordWrap: 'on',
+              }}
+            />
+          </div>
 
-      {/* Inline Expression Diagnostics Footer */}
-      {diagnostics.length > 0 && (
-        <div style={{ maxHeight: 110, overflow: 'auto', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', padding: '6px 10px' }}>
-          {diagnostics.map((d, idx) => (
-            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 3 }}>
-              {d.severity === 'Error' ? <AlertCircle size={13} color="#f85149" /> : d.severity === 'Warning' ? <AlertTriangle size={13} color="#d29922" /> : <Info size={13} color="#2ea8ff" />}
-              <span className="mono" style={{ color: 'var(--text-muted)' }}>
-                {locale === 'zh-CN' ? `第 ${d.line} 行:${d.column} 列 [${d.code}]` : `Ln ${d.line}:${d.column} [${d.code}]`}
-              </span>
-              <span>{localizeDiagnostic(d.code, d.message)}</span>
+          {/* Inline Expression Diagnostics Footer */}
+          {diagnostics.length > 0 && (
+            <div style={{ maxHeight: 110, overflow: 'auto', borderTop: '1px solid var(--border)', background: 'var(--bg-panel)', padding: '6px 10px' }}>
+              {diagnostics.map((d, idx) => (
+                <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginBottom: 3 }}>
+                  {d.severity === 'Error' ? <AlertCircle size={13} color="#f85149" /> : d.severity === 'Warning' ? <AlertTriangle size={13} color="#d29922" /> : <Info size={13} color="#2ea8ff" />}
+                  <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                    {locale === 'zh-CN' ? `第 ${d.line} 行:${d.column} 列 [${d.code}]` : `Ln ${d.line}:${d.column} [${d.code}]`}
+                  </span>
+                  <span>{localizeDiagnostic(d.code, d.message)}</span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
-      )}
+
+        {drawerTab && (
+          <div style={{ width: 375, flexShrink: 0, height: '100%' }}>
+            <DaxReferenceDrawer
+              initialTab={drawerTab}
+              compatibilityLevel={model.compatibilityLevel}
+              currentCode={code}
+              onInsert={insertAtCursor}
+              onReplace={replaceEditorCode}
+              onClose={() => setDrawerTab(null)}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 };

@@ -76,6 +76,35 @@ public static class DaxBuiltInFunctions
         "USERPRINCIPALNAME", "UTCNOW", "UTCTODAY", "VALUE", "VALUES", "VAR.P", "VAR.S", "VARX.P", "VARX.S",
         "WEEKDAY", "WEEKNUM", "WINDOW", "YEAR", "YEARFRAC"
     };
+
+    private static readonly Dictionary<string, int> MinCompatLevels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // CL 1400 (SSAS 2017+)
+        ["SELECTEDVALUE"] = 1400, ["TREATAS"] = 1400, ["COMBINEVALUES"] = 1400,
+        ["DETAILROWS"] = 1400,
+        // CL 1500 (SSAS 2019+)
+        ["REMOVEFILTERS"] = 1500, ["COALESCE"] = 1500,
+        ["SELECTEDMEASURE"] = 1500, ["SELECTEDMEASURENAME"] = 1500,
+        ["SELECTEDMEASUREFORMATSTRING"] = 1500, ["ISSELECTEDMEASURE"] = 1500,
+        ["CONVERT"] = 1500, ["QUARTER"] = 1500, ["DISTINCTCOUNTNOBLANK"] = 1500,
+        // CL 1600 (SSAS 2022 / 2025 / Power BI 2022+)
+        ["OFFSET"] = 1600, ["WINDOW"] = 1600, ["INDEX"] = 1600,
+        ["ORDERBY"] = 1600, ["PARTITIONBY"] = 1600, ["MATCHBY"] = 1600,
+        ["RANK"] = 1600, ["ROWNUMBER"] = 1600, ["NETWORKDAYS"] = 1600,
+        ["EVALUATEANDLOG"] = 1600, ["TOCSV"] = 1600, ["TOJSON"] = 1600,
+        ["LINEST"] = 1600, ["LINESTX"] = 1600,
+        // CL 1604+ (Power BI Visual Calculations)
+        ["RUNNINGSUM"] = 1604, ["MOVINGAVERAGE"] = 1604, ["RANGE"] = 1604
+    };
+
+    public static int GetMinCompatibilityLevel(string functionName) =>
+        MinCompatLevels.TryGetValue(functionName, out var cl) ? cl : 1200;
+
+    public static bool IsSupportedAt(string functionName, int compatibilityLevel)
+    {
+        int effectiveCl = compatibilityLevel > 0 ? compatibilityLevel : 1600;
+        return GetMinCompatibilityLevel(functionName) <= effectiveCl;
+    }
 }
 
 public static class DaxSemanticAnalyzer
@@ -253,6 +282,13 @@ public static class DaxSemanticAnalyzer
                 {
                     diagnostics.Add(new DaxDiagnostic("DAX104", DiagnosticSeverity.Warning,
                         $"Unknown DAX function '{tok.Text}'. Verify spelling or ensure the UDF is defined.",
+                        tok.Line, tok.Column, tok.Start, tok.Length, objectPath));
+                }
+                else if (model is not null && DaxBuiltInFunctions.Catalog.Contains(tok.Text) && !DaxBuiltInFunctions.IsSupportedAt(tok.Text, model.CompatibilityLevel))
+                {
+                    var reqCl = DaxBuiltInFunctions.GetMinCompatibilityLevel(tok.Text);
+                    diagnostics.Add(new DaxDiagnostic("DAX109", DiagnosticSeverity.Error,
+                        $"Function '{tok.Text.ToUpperInvariant()}()' requires Compatibility Level {reqCl}+ (current model is CL {model.CompatibilityLevel}).",
                         tok.Line, tok.Column, tok.Start, tok.Length, objectPath));
                 }
 
