@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TabularStudio.Bpa</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Linq.Dynamic.Core" Version="1.8.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TabularStudio.Core\TabularStudio.Core.csproj" />
+    <ProjectReference Include="..\TabularStudio.Dax\TabularStudio.Dax.csproj" />
+  </ItemGroup>
+</Project>

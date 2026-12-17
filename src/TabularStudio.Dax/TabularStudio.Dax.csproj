@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TabularStudio.Dax</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TabularStudio.Core\TabularStudio.Core.csproj" />
+  </ItemGroup>
+</Project>

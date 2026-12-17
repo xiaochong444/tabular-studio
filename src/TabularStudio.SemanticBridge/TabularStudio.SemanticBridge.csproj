@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TabularStudio.SemanticBridge</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TabularStudio.Core\TabularStudio.Core.csproj" />
+    <ProjectReference Include="..\TabularStudio.Dax\TabularStudio.Dax.csproj" />
+  </ItemGroup>
+</Project>

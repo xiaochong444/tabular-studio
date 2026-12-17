@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TabularStudio.Core/TabularStudio.Core.csproj" />
+    <Project Path="src/TabularStudio.Dax/TabularStudio.Dax.csproj" />
+    <Project Path="src/TabularStudio.Bpa/TabularStudio.Bpa.csproj" />
+    <Project Path="src/TabularStudio.Connectivity/TabularStudio.Connectivity.csproj" />
+    <Project Path="src/TabularStudio.SemanticBridge/TabularStudio.SemanticBridge.csproj" />
+    <Project Path="src/TabularStudio.Git/TabularStudio.Git.csproj" />
+    <Project Path="src/TabularStudio.Scripting/TabularStudio.Scripting.csproj" />
+    <Project Path="src/TabularStudio.AI/TabularStudio.AI.csproj" />
+    <Project Path="src/TabularStudio.Server/TabularStudio.Server.csproj" />
+    <Project Path="src/TabularStudio.Desktop/TabularStudio.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TabularStudio.Tests/TabularStudio.Tests.csproj" />
+  </Folder>
+</Solution>

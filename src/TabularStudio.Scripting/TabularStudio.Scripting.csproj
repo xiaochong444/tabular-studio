@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>TabularStudio.Scripting</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="5.13.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TabularStudio.Core\TabularStudio.Core.csproj" />
+    <ProjectReference Include="..\TabularStudio.Dax\TabularStudio.Dax.csproj" />
+    <ProjectReference Include="..\TabularStudio.Bpa\TabularStudio.Bpa.csproj" />
+    <ProjectReference Include="..\TabularStudio.Connectivity\TabularStudio.Connectivity.csproj" />
+    <ProjectReference Include="..\TabularStudio.SemanticBridge\TabularStudio.SemanticBridge.csproj" />
+  </ItemGroup>
+</Project>

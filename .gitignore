@@ -1,0 +1,26 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Node / Frontend
+node_modules/
+src/TabularStudio.Web/dist/
+src/TabularStudio.Server/wwwroot/
+dist/
+*.tsbuildinfo
+*.log
+
+# Local Runtime / Secrets
+.env
+.env.local
+*.sqlite
+*.jsonl
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+*.tmuo

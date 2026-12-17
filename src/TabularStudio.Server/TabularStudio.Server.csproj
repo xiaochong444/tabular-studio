@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>TabularStudio.Server</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\TabularStudio.Core\TabularStudio.Core.csproj" />
+    <ProjectReference Include="..\TabularStudio.Dax\TabularStudio.Dax.csproj" />
+    <ProjectReference Include="..\TabularStudio.Bpa\TabularStudio.Bpa.csproj" />
+    <ProjectReference Include="..\TabularStudio.Connectivity\TabularStudio.Connectivity.csproj" />
+    <ProjectReference Include="..\TabularStudio.SemanticBridge\TabularStudio.SemanticBridge.csproj" />
+    <ProjectReference Include="..\TabularStudio.Git\TabularStudio.Git.csproj" />
+    <ProjectReference Include="..\TabularStudio.Scripting\TabularStudio.Scripting.csproj" />
+    <ProjectReference Include="..\TabularStudio.AI\TabularStudio.AI.csproj" />
+  </ItemGroup>
+</Project>
