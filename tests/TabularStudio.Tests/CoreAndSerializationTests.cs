@@ -87,4 +87,69 @@ public sealed class CoreAndSerializationTests
         var redone = undo.Redo()!;
         Assert.NotNull(redone.GetTable("Sales")!.Measures.FirstOrDefault(m => m.Name == "Test KPI"));
     }
+
+    [Fact]
+    public void AsConnectionInfo_BuildsSafeStringsAndParsesWindowsAccountsCorrectly()
+    {
+        // 1. Remote WindowsCredentials mode — uses Integrated Security=SSPI under impersonated token, never exposes password
+        var winConn = AsConnectionInfo.FromInput("192.168.10.25", "WindowsCredentials", @"CORP\bi_admin", "SuperSecret!123");
+        Assert.Equal(AsAuthMode.WindowsCredentials, winConn.AuthMode);
+        Assert.False(winConn.IsLocalTarget);
+        var builtWin = winConn.BuildConnectionString("SalesModel");
+        Assert.Contains("Data Source=192.168.10.25", builtWin);
+        Assert.Contains("Integrated Security=SSPI", builtWin);
+        Assert.Contains("Initial Catalog=SalesModel", builtWin);
+        Assert.DoesNotContain("SuperSecret!123", builtWin);
+
+        var safeWin = winConn.ToSafeDisplayString();
+        Assert.Equal(@"192.168.10.25 (Windows: CORP\bi_admin)", safeWin);
+        Assert.DoesNotContain("SuperSecret!123", safeWin);
+
+        // 2. HTTP / Cloud UsernamePassword mode — embeds credentials only in BuildConnectionString, never in safe display
+        var cloudConn = AsConnectionInfo.FromInput("https://bi.corp.local/olap/msmdpump.dll", "UsernamePassword", "analyst@corp.com", "P@ss;word");
+        Assert.Equal(AsAuthMode.UsernamePassword, cloudConn.AuthMode);
+        var builtCloud = cloudConn.BuildConnectionString("FinanceDb");
+        Assert.Contains("User ID=analyst@corp.com", builtCloud);
+        Assert.Contains("Password=\"P@ss;word\"", builtCloud);
+        Assert.DoesNotContain("P@ss;word", cloudConn.ToSafeDisplayString());
+
+        // 3. Raw ConnectionString masks Password/Pwd
+        var rawConn = AsConnectionInfo.FromInput("Provider=MSOLAP;Data Source=srv01;User ID=u1;Password=TopSecret99;Initial Catalog=DB1;");
+        Assert.Equal(AsAuthMode.ConnectionString, rawConn.AuthMode);
+        Assert.DoesNotContain("TopSecret99", rawConn.ToSafeDisplayString());
+        Assert.Contains("Password=***", rawConn.ToSafeDisplayString());
+
+        // 4. ParseWindowsAccount handles DOMAIN\User, UPN, local plain user, and remote workgroup plain user
+        var (d1, u1) = AsConnectionCredentials.ParseWindowsAccount(@"CONTOSO\alice", "192.168.1.50", false);
+        Assert.Equal("CONTOSO", d1);
+        Assert.Equal("alice", u1);
+
+        var (d2, u2) = AsConnectionCredentials.ParseWindowsAccount("alice@contoso.com", "192.168.1.50", false);
+        Assert.Null(d2);
+        Assert.Equal("alice@contoso.com", u2);
+
+        var (d3, u3) = AsConnectionCredentials.ParseWindowsAccount("Administrator", "localhost", true);
+        Assert.Equal(".", d3);
+        Assert.Equal("Administrator", u3);
+
+        var (d4, u4) = AsConnectionCredentials.ParseWindowsAccount("Administrator", "10.0.0.8\\TABULAR", false);
+        Assert.Equal("10.0.0.8", d4);
+        Assert.Equal("Administrator", u4);
+
+        // 5. Missing credentials throw ArgumentException
+        Assert.Throws<ArgumentException>(() =>
+            AsConnectionCredentials.RunWithCredentials(new AsConnectionInfo("10.0.0.8", AsAuthMode.WindowsCredentials, "", "pwd"), () => 1));
+        Assert.Throws<ArgumentException>(() =>
+            AsConnectionCredentials.RunWithCredentials(new AsConnectionInfo("10.0.0.8", AsAuthMode.WindowsCredentials, "admin", ""), () => 1));
+
+        // 6. Local WindowsCredentials with invalid password fails immediately with UnauthorizedAccessException & never leaks password
+        if (OperatingSystem.IsWindows())
+        {
+            var badLocal = AsConnectionInfo.FromInput("localhost", "WindowsCredentials", "__NonExistentTabularUser__", "WrongSecretPwd999");
+            Assert.True(badLocal.IsLocalTarget);
+            var ex = Assert.Throws<UnauthorizedAccessException>(() =>
+                AsConnectionCredentials.RunWithCredentials(badLocal, () => 42));
+            Assert.DoesNotContain("WrongSecretPwd999", ex.Message);
+        }
+    }
 }

@@ -25,6 +25,14 @@ import type {
   WorkspaceResponse,
 } from '../types/tabular';
 
+export type AsAuthMode = 'Session' | 'WindowsIntegrated' | 'WindowsCredentials' | 'UsernamePassword' | 'ConnectionString';
+
+export interface AsAuthOptions {
+  authMode?: AsAuthMode;
+  username?: string;
+  password?: string;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -185,10 +193,27 @@ export const api = {
   // Connectivity & Semantic Bridge
   discoverPbiInstances: () =>
     request<{ displayName: string; connectionString: string; port: number; processId: number }[]>('/api/connect/pbi-instances'),
-  listDatabases: (connectionString: string) =>
-    request<{ name: string; compatibilityLevel: number; estimatedSizeBytes: number }[]>('/api/connect/databases', { method: 'POST', body: JSON.stringify({ connectionString }) }),
-  openFromServer: (connectionString: string, databaseName?: string) =>
-    request<WorkspaceResponse>('/api/connect/open-server', { method: 'POST', body: JSON.stringify({ connectionString, databaseName }) }),
+  listDatabases: (connectionString: string, auth?: AsAuthOptions) =>
+    request<{ name: string; compatibilityLevel: number; estimatedSizeBytes: number }[]>('/api/connect/databases', {
+      method: 'POST',
+      body: JSON.stringify({
+        connectionString,
+        authMode: auth?.authMode,
+        username: auth?.username,
+        password: auth?.password,
+      }),
+    }),
+  openFromServer: (connectionString: string, databaseName?: string, auth?: AsAuthOptions) =>
+    request<WorkspaceResponse>('/api/connect/open-server', {
+      method: 'POST',
+      body: JSON.stringify({
+        connectionString,
+        databaseName,
+        authMode: auth?.authMode,
+        username: auth?.username,
+        password: auth?.password,
+      }),
+    }),
   saveMetadataToServer: (force = false) =>
     request<ServerSyncResult>('/api/connect/save-server', { method: 'POST', body: JSON.stringify({ force }) }),
   runDaxQuery: (query: string, maxRows = 500) =>
@@ -292,7 +317,15 @@ export const api = {
     connectionString: string,
     databaseName: string,
     execute: boolean,
-    opts?: { deployPartitions?: boolean; deployRoles?: boolean; deployDataSources?: boolean; force?: boolean },
+    opts?: {
+      deployPartitions?: boolean;
+      deployRoles?: boolean;
+      deployDataSources?: boolean;
+      force?: boolean;
+      authMode?: AsAuthMode;
+      username?: string;
+      password?: string;
+    },
   ) =>
     request<ServerSyncResult>('/api/connect/deploy', {
       method: 'POST',
@@ -304,6 +337,9 @@ export const api = {
         deployDataSources: opts?.deployDataSources ?? true,
         execute,
         force: opts?.force ?? false,
+        authMode: opts?.authMode,
+        username: opts?.username,
+        password: opts?.password,
       }),
     }),
   refreshModel: (tableName: string | null = null, refreshType = 'Full') =>

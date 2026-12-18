@@ -1,10 +1,130 @@
 import React, { useEffect, useState } from 'react';
-import { X, Server, FolderOpen, Save, FileJson, Plug, FilePlus2, Rocket, RefreshCw, CheckCircle2, AlertTriangle, ArrowRight, GitBranch, Folder, FileText, ArrowUp, FolderPlus, HardDrive } from 'lucide-react';
-import { api } from '../api/client';
+import { X, Server, FolderOpen, Save, FileJson, Plug, FilePlus2, Rocket, RefreshCw, CheckCircle2, AlertTriangle, ArrowRight, GitBranch, Folder, FileText, ArrowUp, FolderPlus, HardDrive, ShieldCheck, Eye, EyeOff } from 'lucide-react';
+import { api, type AsAuthMode, type AsAuthOptions } from '../api/client';
 import { useI18n } from '../i18n/I18nContext';
 import { UiSelect } from './UiSelect';
 import { isDesktopApp, pickNativePath } from '../utils/desktopBridge';
 import type { ConnectorMetadata, ServerVersionCheck, TabularModel } from '../types/tabular';
+
+const stripAuthDisplaySuffix = (raw: string) =>
+  raw.replace(/\s+\((?:Windows:\s*)?[^)]+\)\s*$/, '').trim();
+
+const AsAuthFields: React.FC<{
+  isZh: boolean;
+  authMode: AsAuthMode;
+  onAuthModeChange: (mode: AsAuthMode) => void;
+  username: string;
+  onUsernameChange: (v: string) => void;
+  password: string;
+  onPasswordChange: (v: string) => void;
+  allowSessionReuse?: boolean;
+  compact?: boolean;
+}> = ({
+  isZh,
+  authMode,
+  onAuthModeChange,
+  username,
+  onUsernameChange,
+  password,
+  onPasswordChange,
+  allowSessionReuse = false,
+  compact = false,
+}) => {
+  const [showPwd, setShowPwd] = useState(false);
+  const needsCredentials = authMode === 'WindowsCredentials' || authMode === 'UsernamePassword';
+
+  const authOptions = [
+    ...(allowSessionReuse
+      ? [{ value: 'Session', label: isZh ? '沿用当前会话凭据（已连接）' : 'Reuse Active Session Credentials' }]
+      : []),
+    { value: 'WindowsIntegrated', label: isZh ? 'Windows 集成认证（当前登录用户）' : 'Windows Integrated (Current User)' },
+    { value: 'WindowsCredentials', label: isZh ? 'Windows 账号密码登录（远程 SSAS / 跨机）' : 'Windows Username & Password (Remote SSAS)' },
+    { value: 'UsernamePassword', label: isZh ? '账号密码连接（HTTP msmdpump / Power BI / AAS）' : 'Username & Password (HTTP / Power BI / AAS)' },
+    { value: 'ConnectionString', label: isZh ? '自定义完整连接字符串' : 'Custom Connection String' },
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: compact ? 6 : 8 }}>
+      <div className="prop-row">
+        <span className="prop-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+          <ShieldCheck size={13} color="#2ea8ff" />
+          {isZh ? '认证方式' : 'Authentication'}
+        </span>
+        <UiSelect
+          value={authMode}
+          onChange={(v) => onAuthModeChange(v as AsAuthMode)}
+          style={{ width: '100%' }}
+          options={authOptions}
+        />
+      </div>
+
+      {needsCredentials && (
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            padding: '9px 11px',
+            borderRadius: 6,
+            background: 'var(--bg-canvas)',
+            border: '1px solid var(--border)',
+          }}
+        >
+          <div className="prop-row">
+            <span className="prop-label">
+              {authMode === 'WindowsCredentials'
+                ? (isZh ? 'Windows 用户名' : 'Windows User')
+                : (isZh ? '用户名' : 'Username')}
+            </span>
+            <input
+              className="input"
+              autoComplete="username"
+              placeholder={
+                authMode === 'WindowsCredentials'
+                  ? (isZh ? '例如 DOMAIN\\Administrator 或 192.168.1.10\\admin' : 'e.g. DOMAIN\\Administrator or ServerName\\admin')
+                  : (isZh ? '例如 user@company.com' : 'e.g. user@company.com')
+              }
+              value={username}
+              onChange={(e) => onUsernameChange(e.target.value)}
+            />
+          </div>
+          <div className="prop-row">
+            <span className="prop-label">{isZh ? '登录密码' : 'Password'}</span>
+            <div style={{ display: 'flex', gap: 6, width: '100%' }}>
+              <input
+                className="input"
+                style={{ flex: 1 }}
+                type={showPwd ? 'text' : 'password'}
+                autoComplete="current-password"
+                placeholder={isZh ? '输入密码（仅驻留会话内存，不写入磁盘）' : 'Password (in-memory only, never saved to disk)'}
+                value={password}
+                onChange={(e) => onPasswordChange(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn"
+                title={showPwd ? (isZh ? '隐藏密码' : 'Hide password') : (isZh ? '显示密码' : 'Show password')}
+                onClick={() => setShowPwd((v) => !v)}
+                style={{ padding: '0 8px' }}
+              >
+                {showPwd ? <EyeOff size={14} /> : <Eye size={14} />}
+              </button>
+            </div>
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            {authMode === 'WindowsCredentials'
+              ? (isZh
+                  ? '提示：远程 SSAS (TCP 2383) 将通过 Windows 网络身份模拟 (NetOnly / NTLM) 登录，支持域账号 (DOMAIN\\User) 或远程工作组账号 (主机名\\Administrator)。'
+                  : 'Tip: Remote SSAS (TCP 2383) uses Windows NetOnly impersonation (NTLM/Kerberos), supporting DOMAIN\\User or ServerName\\Administrator.')
+              : (isZh
+                  ? '提示：通过 MSOLAP User ID / Password 连接 HTTP 泵 (msmdpump.dll)、Azure Analysis Services 或 Power BI / Fabric XMLA 终结点。'
+                  : 'Tip: Passes MSOLAP User ID / Password for HTTP (msmdpump.dll), Azure Analysis Services, or Power BI / Fabric XMLA endpoints.')}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 /* 1. Connect to Power BI Desktop / SSAS / Fabric + Data Connector Plugins */
 export const ConnectModal: React.FC<{
@@ -29,9 +149,13 @@ export const ConnectModal: React.FC<{
   onToast,
 }) => {
   const { locale, t, fmt, localizeDomain, localizeConnector, localizeFieldLabel } = useI18n();
+  const isZh = locale === 'zh-CN';
   const [tab, setTab] = useState<'as' | 'plugins'>(initialTab);
   const [pbiInstances, setPbiInstances] = useState<{ displayName: string; connectionString: string; port: number }[]>([]);
   const [server, setServer] = useState('');
+  const [authMode, setAuthMode] = useState<AsAuthMode>('WindowsIntegrated');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [databases, setDatabases] = useState<{ name: string; compatibilityLevel: number }[]>([]);
   const [selectedDb, setSelectedDb] = useState('');
   const [plugins, setPlugins] = useState<ConnectorMetadata[]>([]);
@@ -42,6 +166,7 @@ export const ConnectModal: React.FC<{
   const [importStorageMode, setImportStorageMode] = useState<'Import' | 'DirectQuery' | 'Dual'>('Import');
   const [tableFilter, setTableFilter] = useState('');
   const [status, setStatus] = useState('');
+  const [statusError, setStatusError] = useState(false);
 
   const existingSet = new Set(existingTableNames.map((x) => x.toLowerCase()));
 
@@ -68,26 +193,44 @@ export const ConnectModal: React.FC<{
     }
   }, []);
 
-  const listDbs = async (conn: string) => {
+  const buildAuthOptions = (overrideMode?: AsAuthMode): AsAuthOptions => {
+    const mode = overrideMode ?? authMode;
+    if (mode === 'WindowsCredentials' || mode === 'UsernamePassword') {
+      return { authMode: mode, username: username.trim(), password };
+    }
+    return { authMode: mode };
+  };
+
+  const listDbs = async (conn: string, overrideMode?: AsAuthMode) => {
+    const mode = overrideMode ?? authMode;
     setServer(conn);
+    if (overrideMode) setAuthMode(overrideMode);
+    setStatusError(false);
     setStatus(t.connectingMsg);
     try {
-      const dbs = await api.listDatabases(conn);
+      const dbs = await api.listDatabases(conn.trim(), buildAuthOptions(mode));
       setDatabases(dbs);
       setSelectedDb(dbs[0]?.name ?? '');
+      setStatusError(false);
       setStatus(fmt(t.foundDbsMsg, dbs.length));
     } catch (e) {
+      setDatabases([]);
+      setSelectedDb('');
+      setStatusError(true);
       setStatus(e instanceof Error ? e.message : t.connFailedMsg);
     }
   };
 
   const openDb = async () => {
+    setStatusError(false);
+    setStatus(t.connectingMsg);
     try {
-      await api.openFromServer(server, selectedDb || undefined);
+      await api.openFromServer(server.trim(), selectedDb || undefined, buildAuthOptions());
       await onConnected();
-      onToast(fmt(t.connectedToServerMsg, server, selectedDb || localizeDomain('Default')));
+      onToast(fmt(t.connectedToServerMsg, server.trim(), selectedDb || localizeDomain('Default')));
       onClose();
     } catch (e) {
+      setStatusError(true);
       setStatus(e instanceof Error ? e.message : t.openFailedMsg);
     }
   };
@@ -128,7 +271,7 @@ export const ConnectModal: React.FC<{
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     {pbiInstances.map((inst) => (
-                      <button key={inst.port} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => listDbs(inst.connectionString)}>
+                      <button key={inst.port} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => listDbs(inst.connectionString, 'WindowsIntegrated')}>
                         <span>{inst.displayName}</span>
                         <span className="mono" style={{ color: 'var(--accent)' }}>{inst.connectionString}</span>
                       </button>
@@ -137,27 +280,61 @@ export const ConnectModal: React.FC<{
                 )}
               </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  className="input"
-                  style={{ flex: 1 }}
-                  placeholder="powerbi://api.powerbi.com/v1.0/myorg/Workspace or localhost:12345"
-                  value={server}
-                  onChange={(e) => setServer(e.target.value)}
-                />
-                <button className="btn" disabled={!server.trim()} onClick={() => listDbs(server)}>{t.listDbs}</button>
+              <div className="prop-row">
+                <span className="prop-label">{isZh ? '服务器地址' : 'Server'}</span>
+                <div style={{ display: 'flex', gap: 8, width: '100%' }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1 }}
+                    placeholder={
+                      authMode === 'ConnectionString'
+                        ? 'Provider=MSOLAP;Data Source=192.168.1.100;Initial Catalog=MyDB;...'
+                        : (isZh ? '例如 localhost、192.168.1.100、192.168.1.100\\INST 或 powerbi://...' : 'e.g. localhost, 192.168.1.100, or powerbi://...')
+                    }
+                    value={server}
+                    onChange={(e) => setServer(e.target.value)}
+                  />
+                  <button className="btn" disabled={!server.trim()} onClick={() => listDbs(server)}>{t.listDbs}</button>
+                </div>
               </div>
 
+              <AsAuthFields
+                isZh={isZh}
+                authMode={authMode}
+                onAuthModeChange={(m) => { setAuthMode(m); setStatus(''); setStatusError(false); }}
+                username={username}
+                onUsernameChange={setUsername}
+                password={password}
+                onPasswordChange={setPassword}
+              />
+
               {databases.length > 0 && (
-                <UiSelect
-                  value={selectedDb}
-                  onChange={setSelectedDb}
-                  style={{ width: '100%' }}
-                  options={databases.map((d) => ({ value: d.name, label: `${d.name} (CL ${d.compatibilityLevel})` }))}
-                />
+                <div className="prop-row">
+                  <span className="prop-label">{isZh ? '目标数据库' : 'Database'}</span>
+                  <UiSelect
+                    value={selectedDb}
+                    onChange={setSelectedDb}
+                    style={{ width: '100%' }}
+                    options={databases.map((d) => ({ value: d.name, label: `${d.name} (CL ${d.compatibilityLevel})` }))}
+                  />
+                </div>
               )}
 
-              {status && <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{status}</div>}
+              {status && (
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: statusError ? '#ff7b72' : 'var(--text-secondary)',
+                    padding: statusError ? '7px 10px' : '2px 0',
+                    borderRadius: statusError ? 5 : 0,
+                    background: statusError ? 'rgba(248, 81, 73, 0.10)' : 'transparent',
+                    border: statusError ? '1px solid rgba(248, 81, 73, 0.35)' : 'none',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {status}
+                </div>
+              )}
             </>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -941,6 +1118,9 @@ export const DeployModal: React.FC<{
   const { locale, t, fmt } = useI18n();
   const isZh = locale === 'zh-CN';
   const [server, setServer] = useState(connectedServer || model.serverName || 'localhost');
+  const [authMode, setAuthMode] = useState<AsAuthMode>(connectedServer ? 'Session' : 'WindowsIntegrated');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [dbName, setDbName] = useState(model.databaseName || model.name || 'NewSemanticModel');
   const [deployDataSources, setDeployDataSources] = useState(true);
   const [deployRoles, setDeployRoles] = useState(true);
@@ -952,12 +1132,26 @@ export const DeployModal: React.FC<{
   const [deploySucceeded, setDeploySucceeded] = useState(false);
   const [pendingConflict, setPendingConflict] = useState<ServerVersionCheck | null>(null);
 
+  const buildAuth = (): AsAuthOptions =>
+    authMode === 'WindowsCredentials' || authMode === 'UsernamePassword'
+      ? { authMode, username: username.trim(), password }
+      : { authMode };
+
+  const handleAuthModeChange = (nextMode: AsAuthMode) => {
+    if (authMode === 'Session' && nextMode !== 'Session') {
+      setServer((prev) => stripAuthDisplaySuffix(prev));
+    }
+    setAuthMode(nextMode);
+  };
+
   const checkServer = async () => {
     setBusy('check');
     try {
-      const dbs = await api.listDatabases(server.trim());
+      const dbs = await api.listDatabases(server.trim(), buildAuth());
       setExistingDbs(dbs.map((d) => ({ name: d.name, compatibilityLevel: d.compatibilityLevel })));
+      setLogs([]);
     } catch (e) {
+      setExistingDbs(null);
       setLogs([{ ok: false, text: e instanceof Error ? e.message : String(e) }]);
     } finally {
       setBusy(null);
@@ -977,6 +1171,7 @@ export const DeployModal: React.FC<{
       deployPartitions: deployDataSources,
       deployDataSources,
       deployRoles,
+      ...buildAuth(),
     });
     setTmslPreview(res.generatedTmsl ?? res.message);
   };
@@ -992,6 +1187,7 @@ export const DeployModal: React.FC<{
         deployDataSources,
         deployRoles,
         force,
+        ...buildAuth(),
       });
       if (res.requiresConfirmation && res.versionCheck) {
         setPendingConflict(res.versionCheck);
@@ -1071,12 +1267,24 @@ export const DeployModal: React.FC<{
           <div className="prop-row">
             <span className="prop-label">{t.deployServerLabel}</span>
             <div style={{ display: 'flex', gap: 6 }}>
-              <input className="input" style={{ flex: 1 }} value={server} onChange={(e) => setServer(e.target.value)} placeholder="localhost or powerbi://..." />
+              <input className="input" style={{ flex: 1 }} value={server} onChange={(e) => setServer(e.target.value)} placeholder="localhost, 192.168.1.100 or powerbi://..." />
               <button className="btn" disabled={busy !== null || !server.trim()} onClick={checkServer}>
                 {t.deployCheckServer}
               </button>
             </div>
           </div>
+
+          <AsAuthFields
+            isZh={isZh}
+            authMode={authMode}
+            onAuthModeChange={handleAuthModeChange}
+            username={username}
+            onUsernameChange={setUsername}
+            password={password}
+            onPasswordChange={setPassword}
+            allowSessionReuse={Boolean(connectedServer)}
+            compact
+          />
 
           <div className="prop-row">
             <span className="prop-label">{t.deployDbLabel}</span>
@@ -1129,7 +1337,7 @@ export const DeployModal: React.FC<{
                   className="btn"
                   style={{ height: 26, fontSize: 12 }}
                   onClick={async () => {
-                    await api.openFromServer(server.trim(), dbName.trim());
+                    await api.openFromServer(server.trim(), dbName.trim(), buildAuth());
                     await onDeployed();
                     onToast(isZh ? `已从服务器重新加载 ${dbName.trim()}` : `Reloaded ${dbName.trim()} from server`);
                     onClose();

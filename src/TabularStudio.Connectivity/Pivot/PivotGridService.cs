@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using TabularStudio.Connectivity.AnalysisServices;
 using TabularStudio.Core.Model;
+using TabularStudio.Core.TomBridge;
 
 namespace TabularStudio.Connectivity.Pivot;
 
@@ -75,18 +76,25 @@ public sealed class PivotGridService
         return sb.ToString();
     }
 
-    public async Task<PivotGridResult> ExecuteAsync(
+    public Task<PivotGridResult> ExecuteAsync(
         TabularModel model,
         PivotQueryRequest req,
         string? connectedServer,
+        CancellationToken ct = default) =>
+        ExecuteAsync(model, req, string.IsNullOrWhiteSpace(connectedServer) ? null : AsConnectionInfo.FromInput(connectedServer), ct);
+
+    public async Task<PivotGridResult> ExecuteAsync(
+        TabularModel model,
+        PivotQueryRequest req,
+        AsConnectionInfo? connectionInfo,
         CancellationToken ct = default)
     {
         var dax = GenerateSummarizeColumnsDax(req);
         var sw = Stopwatch.StartNew();
 
-        if (!string.IsNullOrWhiteSpace(connectedServer))
+        if (connectionInfo is not null && !string.IsNullOrWhiteSpace(connectionInfo.Server))
         {
-            var table = await _asQuery.ExecuteDaxQueryAsync(connectedServer, model.DatabaseName, dax, req.MaxRows, ct);
+            var table = await _asQuery.ExecuteDaxQueryAsync(connectionInfo, model.DatabaseName, dax, req.MaxRows, ct);
             sw.Stop();
             var grand = ComputeGrandTotals(table.Columns, table.Rows, req.Rows.Count + req.Columns.Count);
             return new PivotGridResult(table.Columns, table.Rows, grand, dax, "LiveAdomd", sw.ElapsedMilliseconds);

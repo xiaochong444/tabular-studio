@@ -113,37 +113,49 @@ public static class OfficialTomBridge
         return results;
     }
 
-    public static IReadOnlyList<DatabaseSummary> ListDatabases(string connectionString)
+    public static IReadOnlyList<DatabaseSummary> ListDatabases(string connectionString) =>
+        ListDatabases(AsConnectionInfo.FromInput(connectionString));
+
+    public static IReadOnlyList<DatabaseSummary> ListDatabases(AsConnectionInfo conn)
     {
-        using var server = new Server();
-        server.Connect(NormalizeConnectionString(connectionString));
-        var list = new List<DatabaseSummary>();
-        foreach (Database db in server.Databases)
+        return AsConnectionCredentials.RunWithCredentials(conn, () =>
         {
-            list.Add(new DatabaseSummary(db.Name, db.ID, db.CompatibilityLevel, db.EstimatedSize, db.LastUpdate));
-        }
-        return list;
+            using var server = new Server();
+            server.Connect(conn.BuildConnectionString(includeProvider: true));
+            var list = new List<DatabaseSummary>();
+            foreach (Database db in server.Databases)
+            {
+                list.Add(new DatabaseSummary(db.Name, db.ID, db.CompatibilityLevel, db.EstimatedSize, db.LastUpdate));
+            }
+            return (IReadOnlyList<DatabaseSummary>)list;
+        });
     }
 
-    public static TabularModel LoadFromServer(string connectionString, string? databaseName = null)
+    public static TabularModel LoadFromServer(string connectionString, string? databaseName = null) =>
+        LoadFromServer(AsConnectionInfo.FromInput(connectionString), databaseName);
+
+    public static TabularModel LoadFromServer(AsConnectionInfo conn, string? databaseName = null)
     {
-        using var server = new Server();
-        server.Connect(NormalizeConnectionString(connectionString));
+        return AsConnectionCredentials.RunWithCredentials(conn, () =>
+        {
+            using var server = new Server();
+            server.Connect(conn.BuildConnectionString(includeProvider: true));
 
-        Database db = string.IsNullOrWhiteSpace(databaseName)
-            ? server.Databases.Cast<Database>().FirstOrDefault()
-              ?? throw new InvalidOperationException("No tabular databases found on the server.")
-            : server.Databases.FindByName(databaseName)
-              ?? throw new InvalidOperationException($"Database '{databaseName}' was not found on '{connectionString}'.");
+            Database db = string.IsNullOrWhiteSpace(databaseName)
+                ? server.Databases.Cast<Database>().FirstOrDefault()
+                  ?? throw new InvalidOperationException("No tabular databases found on the server.")
+                : server.Databases.FindByName(databaseName)
+                  ?? throw new InvalidOperationException($"Database '{databaseName}' was not found on '{conn.ToSafeDisplayString()}'.");
 
-        var bimJson = JsonSerializer.SerializeDatabase(db);
-        var model = BimSerializer.Deserialize(bimJson);
-        model.DatabaseName = db.Name;
-        model.ServerName = connectionString;
-        model.ServerLastSchemaUpdateUtc = GetServerModifiedUtc(db);
-        model.ServerCompatibilityLevel = db.CompatibilityLevel;
-        model.SourceType = ModelSourceType.Database;
-        return model;
+            var bimJson = JsonSerializer.SerializeDatabase(db);
+            var model = BimSerializer.Deserialize(bimJson);
+            model.DatabaseName = db.Name;
+            model.ServerName = conn.ToSafeDisplayString();
+            model.ServerLastSchemaUpdateUtc = GetServerModifiedUtc(db);
+            model.ServerCompatibilityLevel = db.CompatibilityLevel;
+            model.SourceType = ModelSourceType.Database;
+            return model;
+        });
     }
 
     public static string GenerateCreateOrReplaceTmsl(TabularModel model, string? targetDatabaseName = null, int? maxCompatLevel = null, bool isPowerBiService = false)
@@ -220,10 +232,10 @@ public static class OfficialTomBridge
             Reasons: reasons);
     }
 
-    public static DeploymentResult DeployToServer(TabularModel model, DeploymentOptions options, bool execute = true, bool force = false)
+    public static DeploymentResult DeployToServer(TabularModel model, DeploymentOptions options, bool execute = true, bool force = false, AsConnectionInfo? connectionInfo = null)
     {
-        bool isPowerBi = options.ConnectionString.Contains("powerbi://", StringComparison.OrdinalIgnoreCase)
-            || options.ConnectionString.Contains("pbiazure://", StringComparison.OrdinalIgnoreCase);
+        var conn = connectionInfo ?? AsConnectionInfo.FromInput(options.ConnectionString);
+        bool isPowerBi = conn.IsPowerBiOrCloud;
 
         if (!execute)
         {
@@ -234,92 +246,95 @@ public static class OfficialTomBridge
         if (ValidateOnPremisesStorageModes(model, isPowerBi) is { } modeErr)
             return new DeploymentResult(false, modeErr);
 
-        using var server = new Server();
-        server.Connect(NormalizeConnectionString(options.ConnectionString));
-
-        var targetDbName = string.IsNullOrWhiteSpace(options.DatabaseName) ? model.DatabaseName : options.DatabaseName;
-        var existingDb = server.Databases.FindByName(targetDbName);
-        var versionCheck = EvaluateServerVersionCheck(server, existingDb, model);
-        if (!force && versionCheck.HasConflict)
+        return AsConnectionCredentials.RunWithCredentials(conn, () =>
         {
-            return new DeploymentResult(
-                false,
-                "Version conflict detected between local model and target server database. Confirmation required before deploying.",
-                null,
-                versionCheck.Reasons,
-                RequiresConfirmation: true,
-                VersionCheck: versionCheck);
-        }
+            using var server = new Server();
+            server.Connect(conn.BuildConnectionString(includeProvider: true));
 
-        int? serverMaxCl = versionCheck.ServerMaxSupportedCompatibilityLevel;
-        int effectiveCompat = existingDb is not null && model.CompatibilityLevel < existingDb.CompatibilityLevel
-            ? existingDb.CompatibilityLevel // prevent illegal SSAS downgrade when user forces deploy
-            : Math.Min(model.CompatibilityLevel, serverMaxCl ?? 1600);
-        var bim = BimSerializer.Serialize(model, strictTomCompat: true, maxCompatLevel: effectiveCompat, isPowerBiService: isPowerBi);
-        var desiredDb = JsonSerializer.DeserializeDatabase(bim);
-        NormalizeOnPremisesDirectQueryModel(desiredDb.Model, isPowerBi);
-        if (existingDb is not null && desiredDb.CompatibilityLevel < existingDb.CompatibilityLevel)
-            desiredDb.CompatibilityLevel = existingDb.CompatibilityLevel;
-        if (!string.IsNullOrWhiteSpace(options.DatabaseName))
-        {
-            desiredDb.Name = options.DatabaseName;
-            desiredDb.ID = options.DatabaseName;
-        }
-
-        // Preserve existing server DataSources / Roles / Partitions when user opted out of overwriting them
-        if (existingDb is not null)
-        {
-            if (!options.DeployDataSources)
+            var targetDbName = string.IsNullOrWhiteSpace(options.DatabaseName) ? model.DatabaseName : options.DatabaseName;
+            var existingDb = server.Databases.FindByName(targetDbName);
+            var versionCheck = EvaluateServerVersionCheck(server, existingDb, model);
+            if (!force && versionCheck.HasConflict)
             {
-                desiredDb.Model.DataSources.Clear();
-                foreach (DataSource ds in existingDb.Model.DataSources)
-                    desiredDb.Model.DataSources.Add(ds.Clone());
+                return new DeploymentResult(
+                    false,
+                    "Version conflict detected between local model and target server database. Confirmation required before deploying.",
+                    null,
+                    versionCheck.Reasons,
+                    RequiresConfirmation: true,
+                    VersionCheck: versionCheck);
             }
-            if (!options.DeployRoles)
+
+            int? serverMaxCl = versionCheck.ServerMaxSupportedCompatibilityLevel;
+            int effectiveCompat = existingDb is not null && model.CompatibilityLevel < existingDb.CompatibilityLevel
+                ? existingDb.CompatibilityLevel // prevent illegal SSAS downgrade when user forces deploy
+                : Math.Min(model.CompatibilityLevel, serverMaxCl ?? 1600);
+            var bim = BimSerializer.Serialize(model, strictTomCompat: true, maxCompatLevel: effectiveCompat, isPowerBiService: isPowerBi);
+            var desiredDb = JsonSerializer.DeserializeDatabase(bim);
+            NormalizeOnPremisesDirectQueryModel(desiredDb.Model, isPowerBi);
+            if (existingDb is not null && desiredDb.CompatibilityLevel < existingDb.CompatibilityLevel)
+                desiredDb.CompatibilityLevel = existingDb.CompatibilityLevel;
+            if (!string.IsNullOrWhiteSpace(options.DatabaseName))
             {
-                desiredDb.Model.Roles.Clear();
-                foreach (ModelRole r in existingDb.Model.Roles)
-                    desiredDb.Model.Roles.Add(r.Clone());
+                desiredDb.Name = options.DatabaseName;
+                desiredDb.ID = options.DatabaseName;
             }
-            if (!options.DeployPartitions)
+
+            // Preserve existing server DataSources / Roles / Partitions when user opted out of overwriting them
+            if (existingDb is not null)
             {
-                foreach (Table t in desiredDb.Model.Tables)
+                if (!options.DeployDataSources)
                 {
-                    var liveTable = existingDb.Model.Tables.Find(t.Name);
-                    if (liveTable is not null && liveTable.Partitions.Count > 0)
+                    desiredDb.Model.DataSources.Clear();
+                    foreach (DataSource ds in existingDb.Model.DataSources)
+                        desiredDb.Model.DataSources.Add(ds.Clone());
+                }
+                if (!options.DeployRoles)
+                {
+                    desiredDb.Model.Roles.Clear();
+                    foreach (ModelRole r in existingDb.Model.Roles)
+                        desiredDb.Model.Roles.Add(r.Clone());
+                }
+                if (!options.DeployPartitions)
+                {
+                    foreach (Table t in desiredDb.Model.Tables)
                     {
-                        t.Partitions.Clear();
-                        foreach (Partition p in liveTable.Partitions)
-                            t.Partitions.Add(p.Clone());
+                        var liveTable = existingDb.Model.Tables.Find(t.Name);
+                        if (liveTable is not null && liveTable.Partitions.Count > 0)
+                        {
+                            t.Partitions.Clear();
+                            foreach (Partition p in liveTable.Partitions)
+                                t.Partitions.Add(p.Clone());
+                        }
                     }
                 }
             }
-        }
 
-        var tmsl = JsonScripter.ScriptCreateOrReplace(desiredDb);
-        var results = server.Execute(tmsl);
-        var warnings = new List<string>();
-        foreach (Microsoft.AnalysisServices.XmlaResult r in results)
-        {
-            foreach (Microsoft.AnalysisServices.XmlaMessage msg in r.Messages)
+            var tmsl = JsonScripter.ScriptCreateOrReplace(desiredDb);
+            var results = server.Execute(tmsl);
+            var warnings = new List<string>();
+            foreach (Microsoft.AnalysisServices.XmlaResult r in results)
             {
-                if (msg is Microsoft.AnalysisServices.XmlaError err)
-                    return new DeploymentResult(false, $"Deployment error: {err.Description}", tmsl, warnings);
-                warnings.Add(msg.Description);
+                foreach (Microsoft.AnalysisServices.XmlaMessage msg in r.Messages)
+                {
+                    if (msg is Microsoft.AnalysisServices.XmlaError err)
+                        return new DeploymentResult(false, $"Deployment error: {err.Description}", tmsl, warnings);
+                    warnings.Add(msg.Description);
+                }
             }
-        }
 
-        server.Refresh(true);
-        var afterDb = server.Databases.FindByName(targetDbName);
-        return new DeploymentResult(
-            true,
-            $"Deployed '{targetDbName}' to '{options.ConnectionString}' successfully.",
-            tmsl,
-            warnings,
-            RequiresConfirmation: false,
-            VersionCheck: versionCheck,
-            NewServerLastSchemaUpdateUtc: afterDb is not null ? GetServerModifiedUtc(afterDb) : null,
-            NewServerCompatibilityLevel: afterDb?.CompatibilityLevel);
+            server.Refresh(true);
+            var afterDb = server.Databases.FindByName(targetDbName);
+            return new DeploymentResult(
+                true,
+                $"Deployed '{targetDbName}' to '{conn.ToSafeDisplayString()}' successfully.",
+                tmsl,
+                warnings,
+                RequiresConfirmation: false,
+                VersionCheck: versionCheck,
+                NewServerLastSchemaUpdateUtc: afterDb is not null ? GetServerModifiedUtc(afterDb) : null,
+                NewServerCompatibilityLevel: afterDb?.CompatibilityLevel);
+        });
     }
 
     /// <summary>
@@ -328,70 +343,75 @@ public static class OfficialTomBridge
     /// and preserving already-loaded VertiPaq partition data in memory!
     /// Checks server schema timestamp (optimistic concurrency) and CompatibilityLevel mismatch unless force=true.
     /// </summary>
-    public static DeploymentResult SaveMetadataToServer(TabularModel model, string connectionString, string? databaseName = null, bool force = false)
+    public static DeploymentResult SaveMetadataToServer(TabularModel model, string connectionString, string? databaseName = null, bool force = false) =>
+        SaveMetadataToServer(model, AsConnectionInfo.FromInput(connectionString), databaseName, force);
+
+    public static DeploymentResult SaveMetadataToServer(TabularModel model, AsConnectionInfo conn, string? databaseName = null, bool force = false)
     {
         var sw = Stopwatch.StartNew();
-        bool isPowerBi = connectionString.Contains("powerbi://", StringComparison.OrdinalIgnoreCase)
-            || connectionString.Contains("pbiazure://", StringComparison.OrdinalIgnoreCase);
+        bool isPowerBi = conn.IsPowerBiOrCloud;
 
         if (ValidateOnPremisesStorageModes(model, isPowerBi) is { } modeErr)
             return new DeploymentResult(false, modeErr);
 
-        using var server = new Server();
-        server.Connect(NormalizeConnectionString(connectionString));
-
-        var targetDbName = string.IsNullOrWhiteSpace(databaseName) ? model.DatabaseName : databaseName;
-        var liveDb = server.Databases.FindByName(targetDbName);
-        if (liveDb is null)
-            return new DeploymentResult(false, $"Database '{targetDbName}' does not exist on '{connectionString}'. Use Deploy first to create it.");
-
-        var versionCheck = EvaluateServerVersionCheck(server, liveDb, model);
-        if (!force && versionCheck.HasConflict)
+        return AsConnectionCredentials.RunWithCredentials(conn, () =>
         {
-            return new DeploymentResult(
-                false,
-                "Server version conflict detected. Confirmation required before saving metadata.",
-                null,
-                versionCheck.Reasons,
-                RequiresConfirmation: true,
-                VersionCheck: versionCheck);
-        }
+            using var server = new Server();
+            server.Connect(conn.BuildConnectionString(includeProvider: true));
 
-        int? serverMaxCl = versionCheck.ServerMaxSupportedCompatibilityLevel;
-        var bim = BimSerializer.Serialize(model, strictTomCompat: true, maxCompatLevel: serverMaxCl, isPowerBiService: isPowerBi);
-        var desiredDb = JsonSerializer.DeserializeDatabase(bim);
-        NormalizeOnPremisesDirectQueryModel(desiredDb.Model, isPowerBi);
+            var targetDbName = string.IsNullOrWhiteSpace(databaseName) ? model.DatabaseName : databaseName;
+            var liveDb = server.Databases.FindByName(targetDbName);
+            if (liveDb is null)
+                return new DeploymentResult(false, $"Database '{targetDbName}' does not exist on '{conn.ToSafeDisplayString()}'. Use Deploy first to create it.");
 
-        SyncModelInPlace(desiredDb.Model, liveDb.Model);
-
-        var saveResult = liveDb.Model.SaveChanges();
-        sw.Stop();
-
-        var warnings = new List<string>();
-        if (saveResult.XmlaResults is not null)
-        {
-            foreach (Microsoft.AnalysisServices.XmlaResult r in saveResult.XmlaResults)
+            var versionCheck = EvaluateServerVersionCheck(server, liveDb, model);
+            if (!force && versionCheck.HasConflict)
             {
-                foreach (Microsoft.AnalysisServices.XmlaMessage msg in r.Messages)
+                return new DeploymentResult(
+                    false,
+                    "Server version conflict detected. Confirmation required before saving metadata.",
+                    null,
+                    versionCheck.Reasons,
+                    RequiresConfirmation: true,
+                    VersionCheck: versionCheck);
+            }
+
+            int? serverMaxCl = versionCheck.ServerMaxSupportedCompatibilityLevel;
+            var bim = BimSerializer.Serialize(model, strictTomCompat: true, maxCompatLevel: serverMaxCl, isPowerBiService: isPowerBi);
+            var desiredDb = JsonSerializer.DeserializeDatabase(bim);
+            NormalizeOnPremisesDirectQueryModel(desiredDb.Model, isPowerBi);
+
+            SyncModelInPlace(desiredDb.Model, liveDb.Model);
+
+            var saveResult = liveDb.Model.SaveChanges();
+            sw.Stop();
+
+            var warnings = new List<string>();
+            if (saveResult.XmlaResults is not null)
+            {
+                foreach (Microsoft.AnalysisServices.XmlaResult r in saveResult.XmlaResults)
                 {
-                    if (msg is Microsoft.AnalysisServices.XmlaError err)
-                        return new DeploymentResult(false, $"SaveChanges error: {err.Description}", null, warnings);
-                    warnings.Add(msg.Description);
+                    foreach (Microsoft.AnalysisServices.XmlaMessage msg in r.Messages)
+                    {
+                        if (msg is Microsoft.AnalysisServices.XmlaError err)
+                            return new DeploymentResult(false, $"SaveChanges error: {err.Description}", null, warnings);
+                        warnings.Add(msg.Description);
+                    }
                 }
             }
-        }
 
-        server.Refresh(true);
-        var afterSaveDb = server.Databases.FindByName(targetDbName) ?? liveDb;
-        return new DeploymentResult(
-            true,
-            $"Saved metadata changes to '{targetDbName}' on '{connectionString}' in {sw.ElapsedMilliseconds}ms (loaded table data preserved).",
-            null,
-            warnings,
-            RequiresConfirmation: false,
-            VersionCheck: versionCheck,
-            NewServerLastSchemaUpdateUtc: GetServerModifiedUtc(afterSaveDb),
-            NewServerCompatibilityLevel: afterSaveDb.CompatibilityLevel);
+            server.Refresh(true);
+            var afterSaveDb = server.Databases.FindByName(targetDbName) ?? liveDb;
+            return new DeploymentResult(
+                true,
+                $"Saved metadata changes to '{targetDbName}' on '{conn.ToSafeDisplayString()}' in {sw.ElapsedMilliseconds}ms (loaded table data preserved).",
+                null,
+                warnings,
+                RequiresConfirmation: false,
+                VersionCheck: versionCheck,
+                NewServerLastSchemaUpdateUtc: GetServerModifiedUtc(afterSaveDb),
+                NewServerCompatibilityLevel: afterSaveDb.CompatibilityLevel);
+        });
     }
 
     private static string? ValidateOnPremisesStorageModes(TabularModel model, bool isPowerBi)

@@ -41,12 +41,12 @@ public sealed class DebuggerController : ControllerBase
             expr = model.AllMeasures.FirstOrDefault(m => m.Name.Equals(req.MeasureName, StringComparison.OrdinalIgnoreCase))?.Expression ?? "0";
         }
 
-        var server = _session.GetConnectedServer();
-        Func<string, Task<string?>>? liveEval = string.IsNullOrWhiteSpace(server)
+        var conn = _session.GetConnectionInfo();
+        Func<string, Task<string?>>? liveEval = conn is null || string.IsNullOrWhiteSpace(conn.Server)
             ? null
             : async (dax) =>
             {
-                var r = await _asQuery.ExecuteDaxQueryAsync(server, model.DatabaseName, dax, 1, ct);
+                var r = await _asQuery.ExecuteDaxQueryAsync(conn, model.DatabaseName, dax, 1, ct);
                 return r.Rows.FirstOrDefault()?.FirstOrDefault()?.ToString();
             };
 
@@ -132,12 +132,12 @@ public sealed class PivotGridController : ControllerBase
 
     [HttpPost("query")]
     public async Task<IActionResult> RunPivot([FromBody] PivotQueryRequest req, CancellationToken ct) =>
-        Ok(await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectedServer(), ct));
+        Ok(await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectionInfo(), ct));
 
     [HttpPost("export/xlsx")]
     public async Task<IActionResult> ExportXlsx([FromBody] PivotQueryRequest req, CancellationToken ct)
     {
-        var res = await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectedServer(), ct);
+        var res = await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectionInfo(), ct);
         var allRows = res.DataRows.Concat([res.GrandTotalRow]).ToList();
         var bytes = TabularDataExporter.ExportXlsx(_session.GetCurrentModel().Name, res.Headers, allRows);
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"{_session.GetCurrentModel().DatabaseName}_Pivot.xlsx");
@@ -146,7 +146,7 @@ public sealed class PivotGridController : ControllerBase
     [HttpPost("export/csv")]
     public async Task<IActionResult> ExportCsv([FromBody] PivotQueryRequest req, CancellationToken ct)
     {
-        var res = await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectedServer(), ct);
+        var res = await _pivot.ExecuteAsync(_session.GetCurrentModel(), req, _session.GetConnectionInfo(), ct);
         var allRows = res.DataRows.Concat([res.GrandTotalRow]).ToList();
         var bytes = TabularDataExporter.ExportCsv(res.Headers, allRows);
         return File(bytes, "text/csv", $"{_session.GetCurrentModel().DatabaseName}_Pivot.csv");
@@ -207,8 +207,8 @@ public sealed class AdvancedOperationsController : ControllerBase
         var profile = _refreshSchema.Profiles.FirstOrDefault(p => p.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
         if (profile is null) return NotFound(new { error = "Refresh profile not found." });
 
-        var server = _session.GetConnectedServer();
-        if (string.IsNullOrWhiteSpace(server))
+        var conn = _session.GetConnectionInfo();
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
         {
             return Ok(new
             {
@@ -220,7 +220,7 @@ public sealed class AdvancedOperationsController : ControllerBase
             });
         }
 
-        var job = await _asQuery.TriggerRefreshAsync(server, _session.GetCurrentModel().DatabaseName,
+        var job = await _asQuery.TriggerRefreshAsync(conn, _session.GetCurrentModel().DatabaseName,
             profile.TableOverrides.FirstOrDefault()?.TableName, profile.DefaultRefreshType, ct);
         return Ok(job);
     }

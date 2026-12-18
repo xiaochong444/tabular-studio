@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.AnalysisServices.AdomdClient;
 using TabularStudio.Connectivity.Abstractions;
 using TabularStudio.Core.Model;
+using TabularStudio.Core.TomBridge;
 
 namespace TabularStudio.Connectivity.AnalysisServices;
 
@@ -34,35 +35,46 @@ public sealed class AnalysisServicesQueryService
         string? databaseName,
         string daxQuery,
         int maxRows = 1000,
+        CancellationToken ct = default) =>
+        ExecuteDaxQueryAsync(AsConnectionInfo.FromInput(connectionString), databaseName, daxQuery, maxRows, ct);
+
+    public Task<QueryResultTable> ExecuteDaxQueryAsync(
+        AsConnectionInfo connInfo,
+        string? databaseName,
+        string daxQuery,
+        int maxRows = 1000,
         CancellationToken ct = default)
     {
         return Task.Run(() =>
         {
-            var connStr = BuildAdomdConnectionString(connectionString, databaseName);
-            var sw = Stopwatch.StartNew();
-
-            using var conn = new AdomdConnection(connStr);
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = daxQuery;
-            using var reader = cmd.ExecuteReader();
-
-            var cols = new List<string>();
-            for (int i = 0; i < reader.FieldCount; i++)
-                cols.Add(reader.GetName(i));
-
-            var rows = new List<IReadOnlyList<object?>>();
-            while (reader.Read() && rows.Count < maxRows)
+            return AsConnectionCredentials.RunWithCredentials(connInfo, () =>
             {
-                ct.ThrowIfCancellationRequested();
-                var row = new object?[reader.FieldCount];
-                for (int i = 0; i < reader.FieldCount; i++)
-                    row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-                rows.Add(row);
-            }
+                var connStr = connInfo.BuildConnectionString(databaseName, includeProvider: false);
+                var sw = Stopwatch.StartNew();
 
-            sw.Stop();
-            return new QueryResultTable(cols, rows, sw.ElapsedMilliseconds, rows.Count, daxQuery);
+                using var conn = new AdomdConnection(connStr);
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = daxQuery;
+                using var reader = cmd.ExecuteReader();
+
+                var cols = new List<string>();
+                for (int i = 0; i < reader.FieldCount; i++)
+                    cols.Add(reader.GetName(i));
+
+                var rows = new List<IReadOnlyList<object?>>();
+                while (reader.Read() && rows.Count < maxRows)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var row = new object?[reader.FieldCount];
+                    for (int i = 0; i < reader.FieldCount; i++)
+                        row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    rows.Add(row);
+                }
+
+                sw.Stop();
+                return new QueryResultTable(cols, rows, sw.ElapsedMilliseconds, rows.Count, daxQuery);
+            });
         }, ct);
     }
 
@@ -71,15 +83,31 @@ public sealed class AnalysisServicesQueryService
         string? databaseName,
         string tableName,
         int topN = 100,
+        CancellationToken ct = default) =>
+        PreviewTableAsync(AsConnectionInfo.FromInput(connectionString), databaseName, tableName, topN, ct);
+
+    public Task<QueryResultTable> PreviewTableAsync(
+        AsConnectionInfo connInfo,
+        string? databaseName,
+        string tableName,
+        int topN = 100,
         CancellationToken ct = default)
     {
         var escaped = tableName.Replace("'", "''");
         var query = $"EVALUATE TOPN({Math.Clamp(topN, 1, 5000)}, '{escaped}')";
-        return ExecuteDaxQueryAsync(connectionString, databaseName, query, topN, ct);
+        return ExecuteDaxQueryAsync(connInfo, databaseName, query, topN, ct);
     }
 
     public Task<RefreshJobRecord> TriggerRefreshAsync(
         string connectionString,
+        string databaseName,
+        string? tableName,
+        RefreshType refreshType,
+        CancellationToken ct = default) =>
+        TriggerRefreshAsync(AsConnectionInfo.FromInput(connectionString), databaseName, tableName, refreshType, ct);
+
+    public Task<RefreshJobRecord> TriggerRefreshAsync(
+        AsConnectionInfo connInfo,
         string databaseName,
         string? tableName,
         RefreshType refreshType,
@@ -92,31 +120,35 @@ public sealed class AnalysisServicesQueryService
             var target = string.IsNullOrWhiteSpace(tableName) ? databaseName : $"{databaseName}.{tableName}";
             try
             {
-                using var server = new Microsoft.AnalysisServices.Tabular.Server();
-                server.Connect(BuildAdomdConnectionString(connectionString, null));
-                var db = server.Databases.FindByName(databaseName)
-                    ?? throw new InvalidOperationException($"Database '{databaseName}' not found.");
-
-                var tomRefresh = refreshType switch
+                AsConnectionCredentials.RunWithCredentials(connInfo, () =>
                 {
-                    RefreshType.DataOnly => Microsoft.AnalysisServices.Tabular.RefreshType.DataOnly,
-                    RefreshType.Calculate => Microsoft.AnalysisServices.Tabular.RefreshType.Calculate,
-                    RefreshType.ClearValues => Microsoft.AnalysisServices.Tabular.RefreshType.ClearValues,
-                    RefreshType.Automatic => Microsoft.AnalysisServices.Tabular.RefreshType.Automatic,
-                    RefreshType.Defragment => Microsoft.AnalysisServices.Tabular.RefreshType.Defragment,
-                    _ => Microsoft.AnalysisServices.Tabular.RefreshType.Full
-                };
+                    using var server = new Microsoft.AnalysisServices.Tabular.Server();
+                    server.Connect(connInfo.BuildConnectionString(null, includeProvider: true));
+                    var db = server.Databases.FindByName(databaseName)
+                        ?? throw new InvalidOperationException($"Database '{databaseName}' not found.");
 
-                if (string.IsNullOrWhiteSpace(tableName))
-                    db.Model.RequestRefresh(tomRefresh);
-                else
-                {
-                    var tbl = db.Model.Tables.Find(tableName)
-                        ?? throw new InvalidOperationException($"Table '{tableName}' not found.");
-                    tbl.RequestRefresh(tomRefresh);
-                }
+                    var tomRefresh = refreshType switch
+                    {
+                        RefreshType.DataOnly => Microsoft.AnalysisServices.Tabular.RefreshType.DataOnly,
+                        RefreshType.Calculate => Microsoft.AnalysisServices.Tabular.RefreshType.Calculate,
+                        RefreshType.ClearValues => Microsoft.AnalysisServices.Tabular.RefreshType.ClearValues,
+                        RefreshType.Automatic => Microsoft.AnalysisServices.Tabular.RefreshType.Automatic,
+                        RefreshType.Defragment => Microsoft.AnalysisServices.Tabular.RefreshType.Defragment,
+                        _ => Microsoft.AnalysisServices.Tabular.RefreshType.Full
+                    };
 
-                db.Model.SaveChanges();
+                    if (string.IsNullOrWhiteSpace(tableName))
+                        db.Model.RequestRefresh(tomRefresh);
+                    else
+                    {
+                        var tbl = db.Model.Tables.Find(tableName)
+                            ?? throw new InvalidOperationException($"Table '{tableName}' not found.");
+                        tbl.RequestRefresh(tomRefresh);
+                    }
+
+                    db.Model.SaveChanges();
+                });
+
                 var completed = new RefreshJobRecord(id, target, refreshType, "Succeeded", started, DateTimeOffset.UtcNow, null);
                 _jobs.Insert(0, completed);
                 return completed;

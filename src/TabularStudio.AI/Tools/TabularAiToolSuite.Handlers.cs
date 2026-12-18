@@ -1341,23 +1341,27 @@ public sealed partial class TabularAiToolSuite
 
             case "list_server_databases":
             {
-                var conn = RequireStr(args, "connectionString");
-                var dbs = OfficialTomBridge.ListDatabases(conn);
-                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"server={conn}, count={dbs.Count}");
-                return Ok(new { connectionString = conn, count = dbs.Count, databases = dbs });
+                var rawServer = RequireStr(args, "connectionString");
+                var connInfo = ResolveToolConnection(rawServer, args) ?? AsConnectionInfo.FromInput(rawServer);
+                var dbs = OfficialTomBridge.ListDatabases(connInfo);
+                var safeServer = connInfo.ToSafeDisplayString();
+                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"server={safeServer}, count={dbs.Count}");
+                return Ok(new { connectionString = safeServer, count = dbs.Count, databases = dbs });
             }
 
             case "connect_to_server":
             {
-                var conn = RequireStr(args, "connectionString");
+                var rawServer = RequireStr(args, "connectionString");
+                var connInfo = ResolveToolConnection(rawServer, args) ?? AsConnectionInfo.FromInput(rawServer);
                 var dbName = GetStr(args, "databaseName");
-                var loaded = OfficialTomBridge.LoadFromServer(conn, dbName);
-                _workspace.SetModel(loaded, conn);
-                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"{conn}/{loaded.DatabaseName}");
+                var loaded = OfficialTomBridge.LoadFromServer(connInfo, dbName);
+                _workspace.SetModel(loaded, connInfo);
+                var safeServer = connInfo.ToSafeDisplayString();
+                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"{safeServer}/{loaded.DatabaseName}");
                 return Ok(new
                 {
                     connected = true,
-                    server = conn,
+                    server = safeServer,
                     databaseName = loaded.DatabaseName,
                     compatibilityLevel = loaded.CompatibilityLevel,
                     tables = loaded.Tables.Count,
@@ -1369,8 +1373,9 @@ public sealed partial class TabularAiToolSuite
 
             case "deploy_model":
             {
-                var server = GetStr(args, "connectionString") ?? _workspace.GetConnectedServer();
-                if (string.IsNullOrWhiteSpace(server))
+                var rawServer = GetStr(args, "connectionString");
+                var connInfo = ResolveToolConnection(rawServer, args);
+                if (connInfo is null || string.IsNullOrWhiteSpace(connInfo.Server))
                     return Fail("Specify 'connectionString' (e.g. 'localhost') or connect to a server first.");
 
                 var dbName = GetStr(args, "databaseName") ?? model.DatabaseName;
@@ -1381,50 +1386,51 @@ public sealed partial class TabularAiToolSuite
                 var autoRefresh = GetBool(args, "autoRefresh") ?? false;
                 var force = GetBool(args, "force") ?? false;
 
-                var opts = new DeploymentOptions(server, dbName, true, deployParts, deployRoles, deployDs);
-                var result = OfficialTomBridge.DeployToServer(model, opts, execute, force);
+                var opts = new DeploymentOptions(connInfo.Server, dbName, true, deployParts, deployRoles, deployDs);
+                var result = OfficialTomBridge.DeployToServer(model, opts, execute, force, connInfo);
                 if (result.Success && execute)
                 {
-                    _workspace.SetConnectedServer(server, dbName);
+                    _workspace.SetConnectedServer(connInfo, dbName);
                     _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
                 }
 
                 object? refreshJob = null;
                 if (result.Success && execute && autoRefresh)
                 {
-                    refreshJob = await _queryService.TriggerRefreshAsync(server, dbName, null, RefreshType.Full, ct);
+                    refreshJob = await _queryService.TriggerRefreshAsync(connInfo, dbName, null, RefreshType.Full, ct);
                 }
 
-                _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{server}/{dbName} execute={execute}");
+                _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{connInfo.ToSafeDisplayString()}/{dbName} execute={execute}");
                 return Ok(new { deployment = result, refreshJob });
             }
 
             case "save_metadata_to_server":
             {
-                var server = GetStr(args, "connectionString") ?? _workspace.GetConnectedServer();
-                if (string.IsNullOrWhiteSpace(server))
+                var rawServer = GetStr(args, "connectionString");
+                var connInfo = ResolveToolConnection(rawServer, args);
+                if (connInfo is null || string.IsNullOrWhiteSpace(connInfo.Server))
                     return Fail("Not connected to a live SSAS / Power BI server. Call connect_to_server or deploy_model first.");
 
                 var dbName = GetStr(args, "databaseName") ?? model.DatabaseName;
                 var force = GetBool(args, "force") ?? false;
-                var result = OfficialTomBridge.SaveMetadataToServer(model, server, dbName, force);
+                var result = OfficialTomBridge.SaveMetadataToServer(model, connInfo, dbName, force);
                 if (result.Success)
                 {
                     _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
                 }
-                _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{server}/{dbName}");
+                _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{connInfo.ToSafeDisplayString()}/{dbName}");
                 return result.Success || result.RequiresConfirmation ? Ok(result) : Fail(result.Message);
             }
 
             case "refresh_model":
             {
-                var server = _workspace.GetConnectedServer();
-                if (string.IsNullOrWhiteSpace(server))
+                var connInfo = _workspace.GetConnectionInfo();
+                if (connInfo is null || string.IsNullOrWhiteSpace(connInfo.Server))
                     return Fail("Not connected to a live SSAS / Power BI server. Call connect_to_server or deploy_model first.");
 
                 var tableName = GetStr(args, "tableName");
                 var rt = Enum.TryParse<RefreshType>(GetStr(args, "refreshType"), true, out var parsedRt) ? parsedRt : RefreshType.Full;
-                var job = await _queryService.TriggerRefreshAsync(server, model.DatabaseName, tableName, rt, ct);
+                var job = await _queryService.TriggerRefreshAsync(connInfo, model.DatabaseName, tableName, rt, ct);
                 _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"{tableName ?? "(Model)"} {rt}");
                 return Ok(job);
             }
@@ -1433,11 +1439,11 @@ public sealed partial class TabularAiToolSuite
             {
                 var query = RequireStr(args, "query");
                 var maxRows = GetInt(args, "maxRows") ?? 500;
-                var server = _workspace.GetConnectedServer();
-                if (string.IsNullOrWhiteSpace(server))
+                var connInfo = _workspace.GetConnectionInfo();
+                if (connInfo is null || string.IsNullOrWhiteSpace(connInfo.Server))
                     return Fail("No live Analysis Services / Power BI Desktop server is connected. Call connect_to_server or deploy_model first.");
 
-                var table = await _queryService.ExecuteDaxQueryAsync(server, model.DatabaseName, query, maxRows, ct);
+                var table = await _queryService.ExecuteDaxQueryAsync(connInfo, model.DatabaseName, query, maxRows, ct);
                 _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"rows={table.TotalRowsReturned}");
                 return Ok(table);
             }
@@ -1450,6 +1456,31 @@ public sealed partial class TabularAiToolSuite
     // =========================================================================
     // Helper Methods
     // =========================================================================
+    private AsConnectionInfo? ResolveToolConnection(string? rawServer, JsonObject args)
+    {
+        var active = _workspace.GetConnectionInfo();
+        if (string.IsNullOrWhiteSpace(rawServer))
+            return active;
+
+        var trimmed = rawServer.Trim();
+        var authMode = GetStr(args, "authMode");
+        var username = GetStr(args, "username");
+        var password = GetStr(args, "password");
+        var reuseSession = string.IsNullOrWhiteSpace(authMode)
+            || authMode.Equals("Session", StringComparison.OrdinalIgnoreCase);
+
+        if (active is not null
+            && reuseSession
+            && string.IsNullOrWhiteSpace(username)
+            && (trimmed.Equals(active.Server, StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals(active.ToSafeDisplayString(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return active;
+        }
+
+        return AsConnectionInfo.FromInput(trimmed, reuseSession ? null : authMode, username, password);
+    }
+
     private static TabularTable FindTableOrThrow(TabularModel model, string tableName) =>
         model.GetTable(tableName)
         ?? throw new KeyNotFoundException($"Table '{tableName}' not found. Available tables: {string.Join(", ", model.Tables.Select(t => t.Name))}.");

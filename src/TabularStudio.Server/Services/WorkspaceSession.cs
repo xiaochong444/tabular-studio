@@ -1,6 +1,7 @@
 using TabularStudio.AI.Tools;
 using TabularStudio.Core.Model;
 using TabularStudio.Core.Samples;
+using TabularStudio.Core.TomBridge;
 using TabularStudio.Core.Undo;
 
 namespace TabularStudio.Server.Services;
@@ -15,6 +16,7 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
     private TabularModel _model;
     private readonly UndoManager _undo = new(100);
     private string? _connectedServer;
+    private AsConnectionInfo? _connectionInfo;
     private long _version = 1;
 
     public WorkspaceSession()
@@ -36,15 +38,27 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
         lock (_gate) return _connectedServer;
     }
 
+    public AsConnectionInfo? GetConnectionInfo()
+    {
+        lock (_gate) return _connectionInfo;
+    }
+
     public void SetConnectedServer(string? connectedServer, string? databaseName = null)
+    {
+        var connInfo = string.IsNullOrWhiteSpace(connectedServer) ? null : AsConnectionInfo.FromInput(connectedServer);
+        SetConnectedServer(connInfo, databaseName);
+    }
+
+    public void SetConnectedServer(AsConnectionInfo? connectionInfo, string? databaseName = null)
     {
         lock (_gate)
         {
-            _connectedServer = connectedServer;
+            _connectionInfo = connectionInfo;
+            _connectedServer = connectionInfo?.ToSafeDisplayString();
             if (!string.IsNullOrWhiteSpace(databaseName))
             {
                 _model.DatabaseName = databaseName;
-                _model.ServerName = connectedServer;
+                _model.ServerName = _connectedServer;
             }
             _version++;
         }
@@ -63,11 +77,18 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
 
     public void SetModel(TabularModel model, string? connectedServer = null)
     {
+        var connInfo = string.IsNullOrWhiteSpace(connectedServer) ? null : AsConnectionInfo.FromInput(connectedServer);
+        SetModel(model, connInfo);
+    }
+
+    public void SetModel(TabularModel model, AsConnectionInfo? connectionInfo)
+    {
         lock (_gate)
         {
             model.NormalizeParentLinks();
             _model = model;
-            _connectedServer = connectedServer;
+            _connectionInfo = connectionInfo;
+            _connectedServer = connectionInfo?.ToSafeDisplayString();
             _undo.Clear();
             _version++;
         }

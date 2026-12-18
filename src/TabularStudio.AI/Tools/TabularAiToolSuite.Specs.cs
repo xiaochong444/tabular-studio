@@ -520,17 +520,24 @@ public sealed partial class TabularAiToolSuite
             Category: "Lifecycle & Server", Title: "Save Model File (.bim / TMDL)", IdempotentHint: true),
 
         new("list_server_databases",
-            "List all Tabular databases hosted on a local/remote SSAS, Power BI Desktop, or XMLA endpoint.",
+            "List all Tabular databases hosted on a local/remote SSAS, Power BI Desktop, or XMLA endpoint. Supports Windows integrated auth, explicit Windows domain\\user + password (cross-machine NetOnly impersonation for remote TCP 2383 SSAS), or HTTP/cloud username + password.",
             PermissionResource.ModelData, PermissionAccess.Read,
-            Obj(Prop("connectionString", "string", "Server connection string (e.g. 'localhost' or 'localhost:54321' or 'powerbi://...').", required: true)),
+            Obj(
+                Prop("connectionString", "string", "Server address or connection string (e.g. 'localhost', '192.168.1.100', 'localhost:54321', or 'powerbi://...').", required: true),
+                Prop("authMode", "string", "Optional authentication mode: 'WindowsIntegrated' (default), 'WindowsCredentials' (remote SSAS TCP 2383), 'UsernamePassword' (HTTP/Power BI/AAS), or 'ConnectionString'.", enumVals: ["WindowsIntegrated", "WindowsCredentials", "UsernamePassword", "ConnectionString"]),
+                Prop("username", "string", "Optional Windows account (e.g. 'DOMAIN\\User' or 'ServerName\\Administrator') or cloud UPN."),
+                Prop("password", "string", "Optional password paired with username (held in memory only, never logged).")),
             Category: "Lifecycle & Server", Title: "List Server Databases", ReadOnlyHint: true, OpenWorldHint: true),
 
         new("connect_to_server",
-            "Connect to a live SSAS / Power BI Desktop / Fabric XMLA database and load its semantic model into the workspace.",
+            "Connect to a live SSAS / Power BI Desktop / Fabric XMLA database and load its semantic model into the workspace. Supports Windows username & password for remote SSAS servers.",
             PermissionResource.ModelData, PermissionAccess.Read,
             Obj(
-                Prop("connectionString", "string", "Server address (e.g. 'localhost').", required: true),
-                Prop("databaseName", "string", "Database name to open (optional if server hosts only one DB).")),
+                Prop("connectionString", "string", "Server address (e.g. 'localhost' or '192.168.1.100').", required: true),
+                Prop("databaseName", "string", "Database name to open (optional if server hosts only one DB)."),
+                Prop("authMode", "string", "Optional authentication mode: 'WindowsIntegrated', 'WindowsCredentials', 'UsernamePassword', or 'ConnectionString'.", enumVals: ["WindowsIntegrated", "WindowsCredentials", "UsernamePassword", "ConnectionString"]),
+                Prop("username", "string", "Optional Windows account (DOMAIN\\User) or HTTP/cloud username."),
+                Prop("password", "string", "Optional password (held in memory only).")),
             Category: "Lifecycle & Server", Title: "Connect & Open Live Server Database", OpenWorldHint: true),
 
         new("deploy_model",
@@ -544,7 +551,10 @@ public sealed partial class TabularAiToolSuite
                 Prop("deployPartitions", "boolean", "Include Partitions in deployment. Default true."),
                 Prop("deployRoles", "boolean", "Include Roles & RLS in deployment. Default true."),
                 Prop("autoRefresh", "boolean", "Trigger RefreshType.Full automatically after successful deployment so data is immediately queryable. Default false."),
-                Prop("force", "boolean", "Override server schema conflict / CompatibilityLevel mismatch warnings. Default false.")),
+                Prop("force", "boolean", "Override server schema conflict / CompatibilityLevel mismatch warnings. Default false."),
+                Prop("authMode", "string", "Optional authentication mode: 'WindowsIntegrated', 'WindowsCredentials', 'UsernamePassword', or 'ConnectionString'.", enumVals: ["WindowsIntegrated", "WindowsCredentials", "UsernamePassword", "ConnectionString"]),
+                Prop("username", "string", "Optional Windows account (DOMAIN\\User) or HTTP/cloud username."),
+                Prop("password", "string", "Optional password (held in memory only).")),
             Category: "Lifecycle & Server", Title: "Deploy Model to SSAS / Power BI", OpenWorldHint: true),
 
         new("save_metadata_to_server",

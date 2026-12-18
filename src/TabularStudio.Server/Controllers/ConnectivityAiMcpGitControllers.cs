@@ -28,38 +28,68 @@ public sealed class ConnectivityController : ControllerBase
         _registry = registry;
     }
 
+    private AsConnectionInfo? ResolveConnection(string? rawServer, string? authMode = null, string? username = null, string? password = null)
+    {
+        var active = _session.GetConnectionInfo();
+        if (string.IsNullOrWhiteSpace(rawServer))
+            return active;
+
+        var trimmed = rawServer.Trim();
+        var reuseSession = string.IsNullOrWhiteSpace(authMode)
+            || authMode.Equals("Session", StringComparison.OrdinalIgnoreCase);
+
+        if (active is not null
+            && reuseSession
+            && string.IsNullOrWhiteSpace(username)
+            && (trimmed.Equals(active.Server, StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals(active.ToSafeDisplayString(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return active;
+        }
+
+        return AsConnectionInfo.FromInput(trimmed, reuseSession ? null : authMode, username, password);
+    }
+
     [HttpGet("pbi-instances")]
     public IActionResult DiscoverPbi() => Ok(OfficialTomBridge.DiscoverLocalPowerBiInstances());
 
     [HttpPost("databases")]
-    public IActionResult ListDatabases([FromBody] ServerConnectRequest req) =>
-        Ok(OfficialTomBridge.ListDatabases(req.ConnectionString));
+    public IActionResult ListDatabases([FromBody] ServerConnectRequest req)
+    {
+        var conn = ResolveConnection(req.ConnectionString, req.AuthMode, req.Username, req.Password);
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
+            return BadRequest(new { error = "请填写服务器地址或连接字符串。" });
+        return Ok(OfficialTomBridge.ListDatabases(conn));
+    }
 
     [HttpPost("open-server")]
     public IActionResult OpenFromServer([FromBody] ServerConnectRequest req)
     {
-        var model = OfficialTomBridge.LoadFromServer(req.ConnectionString, req.DatabaseName);
-        _session.SetModel(model, req.ConnectionString);
-        return Ok(new { connectedServer = req.ConnectionString, model });
+        var conn = ResolveConnection(req.ConnectionString, req.AuthMode, req.Username, req.Password);
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
+            return BadRequest(new { error = "请填写服务器地址或连接字符串。" });
+        var model = OfficialTomBridge.LoadFromServer(conn, req.DatabaseName);
+        _session.SetModel(model, conn);
+        return Ok(new { connectedServer = conn.ToSafeDisplayString(), model });
     }
 
     [HttpPost("query")]
     public async Task<IActionResult> RunDaxQuery([FromBody] DaxQueryExecuteRequest req, CancellationToken ct)
     {
-        var server = string.IsNullOrWhiteSpace(req.ConnectionString) ? _session.GetConnectedServer() : req.ConnectionString;
-        if (string.IsNullOrWhiteSpace(server))
+        var conn = ResolveConnection(req.ConnectionString, req.AuthMode, req.Username, req.Password);
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
             return BadRequest(new { error = "Not connected to an Analysis Services / Power BI Desktop instance. Connect via Server dialog first." });
 
         var db = string.IsNullOrWhiteSpace(req.DatabaseName) ? _session.GetCurrentModel().DatabaseName : req.DatabaseName;
-        var res = await _queryService.ExecuteDaxQueryAsync(server, db, req.Query, req.MaxRows > 0 ? req.MaxRows : 500, ct);
+        var res = await _queryService.ExecuteDaxQueryAsync(conn, db, req.Query, req.MaxRows > 0 ? req.MaxRows : 500, ct);
         return Ok(res);
     }
 
     [HttpPost("preview")]
     public async Task<IActionResult> PreviewTable([FromBody] TablePreviewRequest req, CancellationToken ct)
     {
-        var server = _session.GetConnectedServer();
-        if (string.IsNullOrWhiteSpace(server))
+        var conn = _session.GetConnectionInfo();
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
         {
             // Offline structural preview fallback so UI remains informative even without live AS
             var tbl = _session.GetCurrentModel().GetTable(req.TableName);
@@ -68,19 +98,19 @@ public sealed class ConnectivityController : ControllerBase
             return Ok(new QueryResultTable(cols, [], 0, 0, $"EVALUATE TOPN({req.TopN}, '{tbl.Name}') -- Connect to Power BI Desktop / SSAS / Fabric to fetch live rows"));
         }
 
-        var res = await _queryService.PreviewTableAsync(server, _session.GetCurrentModel().DatabaseName, req.TableName, req.TopN > 0 ? req.TopN : 100, ct);
+        var res = await _queryService.PreviewTableAsync(conn, _session.GetCurrentModel().DatabaseName, req.TableName, req.TopN > 0 ? req.TopN : 100, ct);
         return Ok(res);
     }
 
     [HttpPost("refresh")]
     public async Task<IActionResult> Refresh([FromBody] RefreshRequest req, CancellationToken ct)
     {
-        var server = _session.GetConnectedServer();
-        if (string.IsNullOrWhiteSpace(server))
+        var conn = _session.GetConnectionInfo();
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
             return BadRequest(new { error = "Connect to a live Power BI / Analysis Services server before refreshing." });
 
         var rt = Enum.TryParse<RefreshType>(req.RefreshType, true, out var parsed) ? parsed : RefreshType.Full;
-        var job = await _queryService.TriggerRefreshAsync(server, _session.GetCurrentModel().DatabaseName, req.TableName, rt, ct);
+        var job = await _queryService.TriggerRefreshAsync(conn, _session.GetCurrentModel().DatabaseName, req.TableName, rt, ct);
         return Ok(job);
     }
 
@@ -90,11 +120,15 @@ public sealed class ConnectivityController : ControllerBase
     [HttpPost("deploy")]
     public IActionResult Deploy([FromBody] DeployModelRequest req)
     {
-        var opts = new DeploymentOptions(req.ConnectionString, req.DatabaseName, true, req.DeployPartitions, req.DeployRoles, req.DeployDataSources);
-        var result = OfficialTomBridge.DeployToServer(_session.GetCurrentModel(), opts, req.Execute, req.Force);
+        var conn = ResolveConnection(req.ConnectionString, req.AuthMode, req.Username, req.Password);
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
+            return BadRequest(new { error = "请填写目标服务器地址。" });
+
+        var opts = new DeploymentOptions(conn.Server, req.DatabaseName, true, req.DeployPartitions, req.DeployRoles, req.DeployDataSources);
+        var result = OfficialTomBridge.DeployToServer(_session.GetCurrentModel(), opts, req.Execute, req.Force, conn);
         if (result.Success && req.Execute)
         {
-            _session.SetConnectedServer(req.ConnectionString, req.DatabaseName);
+            _session.SetConnectedServer(conn, req.DatabaseName);
             _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
         }
         return Ok(result);
@@ -103,12 +137,12 @@ public sealed class ConnectivityController : ControllerBase
     [HttpPost("save-server")]
     public IActionResult SaveMetadataToServer([FromBody] SaveServerRequest? req = null)
     {
-        var server = _session.GetConnectedServer();
-        if (string.IsNullOrWhiteSpace(server))
+        var conn = _session.GetConnectionInfo();
+        if (conn is null || string.IsNullOrWhiteSpace(conn.Server))
             return BadRequest(new { error = "Not connected to a live Analysis Services / Power BI server. Connect or Deploy first." });
 
         var model = _session.GetCurrentModel();
-        var result = OfficialTomBridge.SaveMetadataToServer(model, server, model.DatabaseName, req?.Force ?? false);
+        var result = OfficialTomBridge.SaveMetadataToServer(model, conn, model.DatabaseName, req?.Force ?? false);
         if (result.Success)
         {
             _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
@@ -410,11 +444,33 @@ public sealed class GitController : ControllerBase
         Ok(await _git.GetDiffAsync(ResolveWorkingDir(repoPath), filePath, ct));
 }
 
-public sealed record ServerConnectRequest(string ConnectionString, string? DatabaseName = null);
-public sealed record DaxQueryExecuteRequest(string Query, string? ConnectionString = null, string? DatabaseName = null, int MaxRows = 500);
+public sealed record ServerConnectRequest(
+    string ConnectionString,
+    string? DatabaseName = null,
+    string? AuthMode = null,
+    string? Username = null,
+    string? Password = null);
+public sealed record DaxQueryExecuteRequest(
+    string Query,
+    string? ConnectionString = null,
+    string? DatabaseName = null,
+    int MaxRows = 500,
+    string? AuthMode = null,
+    string? Username = null,
+    string? Password = null);
 public sealed record TablePreviewRequest(string TableName, int TopN = 100);
 public sealed record RefreshRequest(string? TableName, string RefreshType = "Full");
-public sealed record DeployModelRequest(string ConnectionString, string DatabaseName, bool DeployPartitions, bool DeployRoles, bool DeployDataSources, bool Execute, bool Force = false);
+public sealed record DeployModelRequest(
+    string ConnectionString,
+    string DatabaseName,
+    bool DeployPartitions,
+    bool DeployRoles,
+    bool DeployDataSources,
+    bool Execute,
+    bool Force = false,
+    string? AuthMode = null,
+    string? Username = null,
+    string? Password = null);
 public sealed record SaveServerRequest(bool Force = false);
 public sealed record MetricViewImportRequest(string Yaml, string Hostname, string HttpPath, string? OverrideTableName = null);
 public sealed record UpdateAiSettingsRequest(string? Provider, string? ApiKey, string? Endpoint, string? ModelName, string? OrganizationId, PermissionGrants? Permissions);
