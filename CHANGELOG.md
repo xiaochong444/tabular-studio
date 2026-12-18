@@ -1,5 +1,15 @@
 # Changelog / 更新日志
 
+## [v1.0.1] - 2026-12-18
+
+### Bug 修复与体验优化 / Bug Fixes & Improvements
+
+- **禁止重复导入已有表和视图**：修复数据源导入向导允许重复勾选并再次导入已有表/视图的问题。
+  - 新增统一分区溯源检测（`SourceImportMatcher`），同时识别**直接同名表**与**导入后重命名的表/视图**（解析 SQL `Query` 主 `FROM`、Power Query `M` 与 `Entity` 分区，不误判 `JOIN` 关联表并支持跨库隔离）。
+  - 导入弹窗中已存在的表/视图自动禁用复选框并标注 **`已导入（不可重复）`** 或 **`已导入 → <模型表名>`**；新增 **`共 X 项 · 可导入 Y · 已导入 Z`** 统计栏、**`仅看未导入`** 筛选开关、**`全选可导入`** 与 **`清空`** 快捷按钮。
+  - 后端 REST API（`/api/connect/plugins/{providerId}/import-tables`、`/api/model/table`）与 MCP `import_tables_from_source` 同步加入防重硬拦截，重复提交直接返回 HTTP 400 提示且不产生无效撤销记录。
+- **测试覆盖**：新增 `SourceImportMatcher` 单元测试（覆盖直接重名、重命名 SQL/M 分区溯源、`JOIN` 豁免与跨库隔离），自动化测试扩展至 **22 项全部通过**。
+
 ## [v1.0.0] - 2026-12-18
 
 首个正式发行版本，提供完整的 SSAS / Power BI / Fabric 语义模型开发、可视化建模、DAX 工程化工具链与 AI / MCP 能力。
