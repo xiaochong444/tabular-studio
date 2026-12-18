@@ -6,7 +6,7 @@
     <LangVersion>latest</LangVersion>
     <Authors>TabularStudio Contributors</Authors>
     <Product>TabularStudio</Product>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
   </PropertyGroup>
 </Project>

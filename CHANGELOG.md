@@ -1,5 +1,19 @@
 # Changelog / 更新日志
 
+## [v1.1.0] - 2026-12-18
+
+### 新增特性 / New Features
+
+- **GitHub Releases 自动发现与绿色免安装一键自更新**：
+  - 启动后静默检测 `GitHub Releases` 新版本（内网/离线静默跳过不弹窗，支持手动检查、开关自动检查与切换 Pre-release 预发布通道）。
+  - 发现新版本时，顶部栏与底部状态栏高亮提醒；软件更新弹窗完整展示版本变更、安装包大小、GitHub Release 更新日志与实时流式下载进度条（支持中途取消）。
+  - 强制执行 **SHA256 完整性校验**，校验不通过自动清理损坏包；校验通过后解压至当前程序目录 `<AppDir>\.update\`。
+- **独立轻量升级程序 `TabularStudio.Updater.exe`（~37 KB）**：
+  - 基于 Windows 原生 `.NET Framework 4.8` 构建，免 PowerShell（不受企业组策略限制）、零 `.NET 10` 文件锁冲突。
+  - 从 `.update\runner\` 隔离副本运行，弹出深色原生进度窗口，等待主程序退出 → 清理过期 `wwwroot\assets` → 逐文件重试覆盖 `TabularStudio.exe`、全部 `.NET 10` 运行时、前端资源与升级程序自身（任一异常自动备份回滚）→ 自动重启新版并由新版清理 `.update\` 临时目录。
+  - 桌面端 WebView2 同步支持外部 GitHub 链接自动通过系统默认浏览器打开。
+- **测试覆盖**：新增 SemVer 版本对比、多行 `SHA256SUMS.txt` 解析及真实拉起 `TabularStudio.Updater.exe` 原地覆盖的端到端集成测试，自动化测试扩展至 **24 项全部通过**。
+
 ## [v1.0.1] - 2026-12-18
 
 ### Bug 修复与体验优化 / Bug Fixes & Improvements

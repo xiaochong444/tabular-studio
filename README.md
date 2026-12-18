@@ -7,7 +7,7 @@
 
 **TabularStudio** 是一款面向 **SQL Server Analysis Services (SSAS)**、**Power BI Desktop / Premium**、**Microsoft Fabric** 与 **Azure Analysis Services (AAS)** 的全功能中英双语语义模型集成开发环境（Semantic Model IDE）。
 
-> 📦 **直接下载 Windows 桌面免安装便携版**：前往 [GitHub Releases](https://github.com/xiaochong444/tabular-studio/releases/latest) 下载 `TabularStudio-v1.0.1-win-x64-portable.zip`（内置独立 `.NET 10` 运行时，解压双击 `TabularStudio.exe` 即可运行）。
+> 📦 **直接下载 Windows 桌面免安装便携版**：前往 [GitHub Releases](https://github.com/xiaochong444/tabular-studio/releases/latest) 下载 `TabularStudio-v1.1.0-win-x64-portable.zip`（内置独立 `.NET 10` 运行时，解压双击 `TabularStudio.exe` 即可运行）。
 
 基于 **.NET 10** + **React 19 / TypeScript / Monaco / React Flow / VisActor VTable** + **Windows WebView2** 构建，提供与 Tabular Editor 3 齐平的语义建模体验，并原生内置 **MCP (`2025-03-26`) 协议服务端** 与 **AI 建模助手**。
 
