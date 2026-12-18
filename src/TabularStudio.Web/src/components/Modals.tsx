@@ -161,26 +161,52 @@ export const ConnectModal: React.FC<{
   const [plugins, setPlugins] = useState<ConnectorMetadata[]>([]);
   const [activePlugin, setActivePlugin] = useState<string>(initialProviderId);
   const [pluginFields, setPluginFields] = useState<Record<string, string>>(initialPluginSettings ?? {});
-  const [browsedTables, setBrowsedTables] = useState<{ schema: string; name: string; objectType: string; columns: { name: string }[] }[]>([]);
+  const [browsedTables, setBrowsedTables] = useState<{
+    schema: string;
+    name: string;
+    objectType: string;
+    alreadyInModel?: boolean;
+    existingTableName?: string | null;
+    columns: { name: string }[];
+  }[]>([]);
   const [selectedImportTables, setSelectedImportTables] = useState<string[]>([]);
   const [importStorageMode, setImportStorageMode] = useState<'Import' | 'DirectQuery' | 'Dual'>('Import');
   const [tableFilter, setTableFilter] = useState('');
+  const [hideImported, setHideImported] = useState(false);
   const [status, setStatus] = useState('');
   const [statusError, setStatusError] = useState(false);
 
   const existingSet = new Set(existingTableNames.map((x) => x.toLowerCase()));
+  const isObjAlreadyInModel = (o: { schema: string; name: string; alreadyInModel?: boolean }) =>
+    Boolean(o.alreadyInModel || existingSet.has(o.name.toLowerCase()) || existingSet.has(`${o.schema}.${o.name}`.toLowerCase()));
 
   const runBrowse = async (provId: string, fields: Record<string, string>) => {
     try {
+      setStatusError(false);
       setStatus(t.connectingMsg);
       const objs = await api.browseConnectorPlugin(provId, fields);
       setBrowsedTables(objs);
-      const defaultSelected = objs
-        .filter((o) => !existingSet.has(o.name.toLowerCase()))
-        .map((o) => `${o.schema}.${o.name}`);
-      setSelectedImportTables(defaultSelected.length > 0 ? defaultSelected : objs.map((o) => `${o.schema}.${o.name}`));
-      setStatus(fmt(t.browseFoundTables, objs.length));
+      const available = objs.filter((o) => !isObjAlreadyInModel(o));
+      const existingCount = objs.length - available.length;
+      // Never auto-select already-imported tables/views
+      setSelectedImportTables(available.length <= 20 ? available.map((o) => `${o.schema}.${o.name}`) : []);
+      if (objs.length > 0 && available.length === 0) {
+        setStatus(
+          isZh
+            ? `共发现 ${objs.length} 个表/视图，均已存在于当前模型中（禁止重复导入）`
+            : `Found ${objs.length} table(s)/view(s); all already exist in the model (duplicate import disabled)`,
+        );
+      } else if (existingCount > 0) {
+        setStatus(
+          isZh
+            ? `共发现 ${objs.length} 个表/视图（可导入 ${available.length}，已导入 ${existingCount}）`
+            : `Found ${objs.length} object(s) (${available.length} available, ${existingCount} already imported)`,
+        );
+      } else {
+        setStatus(fmt(t.browseFoundTables, objs.length));
+      }
     } catch (e) {
+      setStatusError(true);
       setStatus(`✗ ${e instanceof Error ? e.message : String(e)}`);
     }
   };
@@ -396,89 +422,198 @@ export const ConnectModal: React.FC<{
                         {t.browseTablesBtn}
                       </button>
                     </div>
-                    {browsedTables.length > 0 && (
-                      <div style={{ maxHeight: 200, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 5, padding: 8, display: 'flex', flexDirection: 'column', gap: 5, background: 'var(--bg-canvas)' }}>
-                        <input
-                          className="input"
-                          style={{ padding: '4px 8px', fontSize: 12 }}
-                          placeholder={locale === 'zh-CN' ? '筛选表或视图名称...' : 'Filter tables or views...'}
-                          value={tableFilter}
-                          onChange={(e) => setTableFilter(e.target.value)}
-                        />
-                        {browsedTables
-                          .filter((tb) => !tableFilter.trim() || `${tb.schema}.${tb.name}`.toLowerCase().includes(tableFilter.trim().toLowerCase()))
-                          .map((tb) => {
-                            const key = `${tb.schema}.${tb.name}`;
-                            const checked = selectedImportTables.includes(key);
-                            const alreadyInModel = existingSet.has(tb.name.toLowerCase());
-                            const typeTag = tb.objectType === 'View'
-                              ? (locale === 'zh-CN' ? '视图' : 'View')
-                              : (locale === 'zh-CN' ? '表' : 'Table');
-                            return (
-                              <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, cursor: 'pointer', opacity: alreadyInModel ? 0.65 : 1 }}>
-                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() =>
-                                      setSelectedImportTables((prev) => (checked ? prev.filter((x) => x !== key) : [...prev, key]))
-                                    }
-                                  />
-                                  <span style={{ fontSize: 10.5, padding: '1px 5px', borderRadius: 3, background: tb.objectType === 'View' ? 'rgba(210,168,255,0.16)' : 'rgba(46,168,255,0.16)', color: tb.objectType === 'View' ? '#e2c8ff' : '#a5d6ff' }}>
-                                    {typeTag}
-                                  </span>
-                                  <span className="mono">{key}</span>
-                                  {alreadyInModel && (
-                                    <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                                      ({locale === 'zh-CN' ? '已在模型中' : 'exists'})
-                                    </span>
-                                  )}
-                                </span>
-                                <span style={{ color: 'var(--text-muted)' }}>{tb.columns.length} {t.colColumns}</span>
-                              </label>
-                            );
-                          })}
-                      </div>
-                    )}
-                    {browsedTables.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--bg-elevated)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', fontWeight: 600 }}>
-                            {locale === 'zh-CN' ? '导入存储模式' : 'Storage Mode'}
-                          </span>
-                          <UiSelect
-                            value={importStorageMode}
-                            onChange={(v) => setImportStorageMode(v as 'Import' | 'DirectQuery' | 'Dual')}
-                            style={{ flex: 1 }}
-                            options={[
-                              { value: 'Import', label: locale === 'zh-CN' ? '导入缓存 (Import · 内存加速)' : 'Import (In-Memory Cache)' },
-                              { value: 'DirectQuery', label: locale === 'zh-CN' ? '直连查询 (DirectQuery · 实时 SQL)' : 'DirectQuery (Live SQL Pass-through)' },
-                              { value: 'Dual', label: locale === 'zh-CN' ? '混合双模式 (Dual · 维度表推荐)' : 'Dual (Import + DirectQuery)' },
-                            ]}
+                    {browsedTables.length > 0 && (() => {
+                      const availableObjs = browsedTables.filter((tb) => !isObjAlreadyInModel(tb));
+                      const importedCount = browsedTables.length - availableObjs.length;
+                      const visibleObjs = browsedTables.filter((tb) => {
+                        if (hideImported && isObjAlreadyInModel(tb)) return false;
+                        if (tableFilter.trim() && !`${tb.schema}.${tb.name}`.toLowerCase().includes(tableFilter.trim().toLowerCase())) {
+                          return false;
+                        }
+                        return true;
+                      });
+                      const visibleAvailableKeys = visibleObjs
+                        .filter((tb) => !isObjAlreadyInModel(tb))
+                        .map((tb) => `${tb.schema}.${tb.name}`);
+
+                      return (
+                        <div style={{ maxHeight: 230, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 5, padding: 8, display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--bg-canvas)' }}>
+                          <input
+                            className="input"
+                            style={{ padding: '4px 8px', fontSize: 12 }}
+                            placeholder={isZh ? '筛选表或视图名称...' : 'Filter tables or views...'}
+                            value={tableFilter}
+                            onChange={(e) => setTableFilter(e.target.value)}
                           />
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5, color: 'var(--text-secondary)', flexWrap: 'wrap', paddingBottom: 4, borderBottom: '1px solid var(--border)' }}>
+                            <span>
+                              {isZh
+                                ? `共 ${browsedTables.length} 项 · 可导入 ${availableObjs.length} · 已导入 ${importedCount}`
+                                : `Total ${browsedTables.length} · Available ${availableObjs.length} · Imported ${importedCount}`}
+                            </span>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={hideImported}
+                                  onChange={(e) => setHideImported(e.target.checked)}
+                                />
+                                <span>{isZh ? '仅看未导入' : 'Hide imported'}</span>
+                              </label>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                                disabled={visibleAvailableKeys.length === 0}
+                                onClick={() => setSelectedImportTables(Array.from(new Set([...selectedImportTables, ...visibleAvailableKeys])))}
+                              >
+                                {isZh ? '全选可导入' : 'Select Available'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ height: 22, padding: '0 7px', fontSize: 11 }}
+                                disabled={selectedImportTables.length === 0}
+                                onClick={() => setSelectedImportTables([])}
+                              >
+                                {isZh ? '清空' : 'Clear'}
+                              </button>
+                            </div>
+                          </div>
+                          {visibleObjs.length === 0 ? (
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '10px 4px', textAlign: 'center' }}>
+                              {availableObjs.length === 0
+                                ? (isZh ? '所有表和视图均已导入模型，无可重复导入的新对象。' : 'All tables and views are already in the model.')
+                                : (isZh ? '无匹配的表或视图。' : 'No matching tables or views.')}
+                            </div>
+                          ) : (
+                            visibleObjs.map((tb) => {
+                              const key = `${tb.schema}.${tb.name}`;
+                              const alreadyInModel = isObjAlreadyInModel(tb);
+                              const checked = !alreadyInModel && selectedImportTables.includes(key);
+                              const typeTag = tb.objectType === 'View'
+                                ? (isZh ? '视图' : 'View')
+                                : (isZh ? '表' : 'Table');
+                              const mappedLabel = tb.existingTableName && tb.existingTableName.toLowerCase() !== tb.name.toLowerCase()
+                                ? (isZh ? `已导入 → ${tb.existingTableName}` : `Imported → ${tb.existingTableName}`)
+                                : (isZh ? '已导入（不可重复）' : 'Imported');
+                              return (
+                                <label
+                                  key={key}
+                                  title={alreadyInModel ? (isZh ? '该表或视图已存在于当前模型中，不能重复导入' : 'Already exists in the model; duplicate import is disabled') : key}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    fontSize: 12,
+                                    cursor: alreadyInModel ? 'not-allowed' : 'pointer',
+                                    opacity: alreadyInModel ? 0.55 : 1,
+                                  }}
+                                >
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      disabled={alreadyInModel}
+                                      onChange={() => {
+                                        if (alreadyInModel) return;
+                                        setSelectedImportTables((prev) => (checked ? prev.filter((x) => x !== key) : [...prev, key]));
+                                      }}
+                                    />
+                                    <span style={{ fontSize: 10.5, padding: '1px 5px', borderRadius: 3, background: tb.objectType === 'View' ? 'rgba(210,168,255,0.16)' : 'rgba(46,168,255,0.16)', color: tb.objectType === 'View' ? '#e2c8ff' : '#a5d6ff', flexShrink: 0 }}>
+                                      {typeTag}
+                                    </span>
+                                    <span className="mono" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{key}</span>
+                                    {alreadyInModel && (
+                                      <span style={{ fontSize: 10.5, padding: '1px 6px', borderRadius: 3, background: 'rgba(210,153,34,0.14)', border: '1px solid rgba(210,153,34,0.35)', color: '#e3b341', flexShrink: 0 }}>
+                                        {mappedLabel}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span style={{ color: 'var(--text-muted)', flexShrink: 0, marginLeft: 8 }}>{tb.columns.length} {t.colColumns}</span>
+                                </label>
+                              );
+                            })
+                          )}
                         </div>
-                        <button
-                          className="btn btn-primary"
-                          style={{ width: '100%', justifyContent: 'center' }}
-                          disabled={selectedImportTables.length === 0}
-                          onClick={async () => {
-                            const res = await api.importTablesFromPlugin(
-                              currentPlugin.providerId,
-                              pluginFields,
-                              selectedImportTables,
-                              targetDataSourceName,
-                              importStorageMode,
-                            );
-                            await onConnected();
-                            onToast(fmt(t.importedTablesToast, res.importedCount));
-                            onClose();
-                          }}
-                        >
-                          {fmt(t.importSelectedTablesBtn, selectedImportTables.length)} ({importStorageMode})
-                        </button>
+                      );
+                    })()}
+                    {browsedTables.length > 0 && (() => {
+                      const availableCount = browsedTables.filter((tb) => !isObjAlreadyInModel(tb)).length;
+                      const validSelected = selectedImportTables.filter((k) => {
+                        const match = browsedTables.find((tb) => `${tb.schema}.${tb.name}` === k);
+                        return match && !isObjAlreadyInModel(match);
+                      });
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', border: '1px solid var(--border)', borderRadius: 5, background: 'var(--bg-elevated)' }}>
+                          {availableCount === 0 && (
+                            <div style={{ fontSize: 12, color: '#e3b341', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+                              <span>
+                                {isZh
+                                  ? '该数据源中的所有表和视图均已存在于当前模型中，不能重复导入。'
+                                  : 'All tables and views from this source already exist in the current model and cannot be re-imported.'}
+                              </span>
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                              {isZh ? '导入存储模式' : 'Storage Mode'}
+                            </span>
+                            <UiSelect
+                              value={importStorageMode}
+                              onChange={(v) => setImportStorageMode(v as 'Import' | 'DirectQuery' | 'Dual')}
+                              style={{ flex: 1 }}
+                              options={[
+                                { value: 'Import', label: isZh ? '导入缓存 (Import · 内存加速)' : 'Import (In-Memory Cache)' },
+                                { value: 'DirectQuery', label: isZh ? '直连查询 (DirectQuery · 实时 SQL)' : 'DirectQuery (Live SQL Pass-through)' },
+                                { value: 'Dual', label: isZh ? '混合双模式 (Dual · 维度表推荐)' : 'Dual (Import + DirectQuery)' },
+                              ]}
+                            />
+                          </div>
+                          <button
+                            className="btn btn-primary"
+                            style={{ width: '100%', justifyContent: 'center' }}
+                            disabled={validSelected.length === 0}
+                            onClick={async () => {
+                              try {
+                                setStatusError(false);
+                                const res = await api.importTablesFromPlugin(
+                                  currentPlugin.providerId,
+                                  pluginFields,
+                                  validSelected,
+                                  targetDataSourceName,
+                                  importStorageMode,
+                                );
+                                await onConnected();
+                                onToast(fmt(t.importedTablesToast, res.importedCount));
+                                onClose();
+                              } catch (e) {
+                                setStatusError(true);
+                                setStatus(`✗ ${e instanceof Error ? e.message : String(e)}`);
+                              }
+                            }}
+                          >
+                            {fmt(t.importSelectedTablesBtn, validSelected.length)} ({importStorageMode})
+                          </button>
+                        </div>
+                      );
+                    })()}
+                    {status && (
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 12,
+                          color: statusError ? '#ff7b72' : 'var(--text-secondary)',
+                          padding: statusError ? '6px 9px' : 0,
+                          borderRadius: statusError ? 5 : 0,
+                          background: statusError ? 'rgba(248, 81, 73, 0.10)' : 'transparent',
+                          border: statusError ? '1px solid rgba(248, 81, 73, 0.35)' : 'none',
+                        }}
+                      >
+                        {status}
                       </div>
                     )}
-                    {status && <div className="mono" style={{ fontSize: 12 }}>{status}</div>}
                   </>
                 );
               })()}

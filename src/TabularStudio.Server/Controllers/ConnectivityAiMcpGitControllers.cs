@@ -168,7 +168,21 @@ public sealed class ConnectivityController : ControllerBase
         var plugin = _registry.GetPlugin(providerId);
         if (plugin is null) return NotFound(new { error = $"Connector plugin '{providerId}' not found." });
         var objects = await plugin.BrowseSchemaAsync(settings, ct);
-        return Ok(objects);
+        var model = _session.GetCurrentModel();
+        var enriched = objects.Select(o =>
+        {
+            var existing = SourceImportMatcher.FindExistingTable(model, o, settings);
+            return new
+            {
+                o.Schema,
+                o.Name,
+                o.ObjectType,
+                o.Columns,
+                alreadyInModel = existing is not null,
+                existingTableName = existing?.Name
+            };
+        }).ToList();
+        return Ok(enriched);
     }
 
     [HttpPost("plugins/{providerId}/import-tables")]
@@ -189,8 +203,36 @@ public sealed class ConnectivityController : ControllerBase
         if (selected.Count == 0)
             return BadRequest(new { error = "No matching tables found in source database." });
 
+        var currentModel = _session.GetCurrentModel();
+        var toImport = new List<SourceObjectSchema>();
+        var skippedTables = new List<string>();
+        foreach (var obj in selected)
+        {
+            var existing = SourceImportMatcher.FindExistingTable(currentModel, obj, req.Settings, req.DataSourceName);
+            if (existing is not null)
+            {
+                var label = existing.Name.Equals(obj.Name, StringComparison.OrdinalIgnoreCase)
+                    ? $"{obj.Schema}.{obj.Name}"
+                    : $"{obj.Schema}.{obj.Name} → {existing.Name}";
+                skippedTables.Add(label);
+            }
+            else
+            {
+                toImport.Add(obj);
+            }
+        }
+
+        if (toImport.Count == 0)
+        {
+            return BadRequest(new
+            {
+                error = $"所选表或视图已存在于当前模型中，不能重复导入：{string.Join("、", skippedTables)}",
+                skippedTables
+            });
+        }
+
         var importedTables = new List<string>();
-        _session.Mutate($"Import {selected.Count} table(s) from {providerId}", model =>
+        _session.Mutate($"Import {toImport.Count} table(s) from {providerId}", model =>
         {
             var server = req.Settings.GetValueOrDefault("server", "localhost");
             var database = req.Settings.GetValueOrDefault("database", "master");
@@ -222,9 +264,9 @@ public sealed class ConnectivityController : ControllerBase
                 }
             }
 
-            foreach (var obj in selected)
+            foreach (var obj in toImport)
             {
-                if (model.GetTable(obj.Name) is not null) continue;
+                if (SourceImportMatcher.FindExistingTable(model, obj, req.Settings, dsName) is not null) continue;
                 var tableGroup = obj.Name.StartsWith("Fact", StringComparison.OrdinalIgnoreCase) ? "Facts"
                     : obj.Name.StartsWith("Dim", StringComparison.OrdinalIgnoreCase) ? "Dimensions"
                     : "Imported";
@@ -255,7 +297,14 @@ public sealed class ConnectivityController : ControllerBase
             }
         });
 
-        return Ok(new { importedCount = importedTables.Count, importedTables, model = _session.GetCurrentModel() });
+        return Ok(new
+        {
+            importedCount = importedTables.Count,
+            importedTables,
+            skippedCount = skippedTables.Count,
+            skippedTables,
+            model = _session.GetCurrentModel()
+        });
     }
 }
 

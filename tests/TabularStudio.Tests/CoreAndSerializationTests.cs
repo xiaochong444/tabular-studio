@@ -1,3 +1,4 @@
+using TabularStudio.Connectivity.Abstractions;
 using TabularStudio.Core.Diff;
 using TabularStudio.Core.Model;
 using TabularStudio.Core.Samples;
@@ -151,5 +152,68 @@ public sealed class CoreAndSerializationTests
                 AsConnectionCredentials.RunWithCredentials(badLocal, () => 42));
             Assert.DoesNotContain("WrongSecretPwd999", ex.Message);
         }
+    }
+
+    [Fact]
+    public void SourceImportMatcher_DetectsDirectAndRenamedPartitionDuplicatesWithoutFalsePositives()
+    {
+        var model = new TabularModel { Name = "ImportDupTest", DatabaseName = "ImportDupTest" };
+        model.DataSources.Add(new TabularDataSource
+        {
+            Name = "SqlMain",
+            Type = "provider",
+            Provider = "System.Data.SqlClient",
+            ConnectionString = "Data Source=localhost;Initial Catalog=SalesDW;Integrated Security=True;"
+        });
+        model.DataSources.Add(new TabularDataSource
+        {
+            Name = "SqlOther",
+            Type = "provider",
+            Provider = "System.Data.SqlClient",
+            ConnectionString = "Data Source=localhost;Initial Catalog=OtherDW;Integrated Security=True;"
+        });
+
+        // 1. Direct name match
+        var fact = model.AddTable("FactSales");
+        fact.AddPartition("FactSales", PartitionSourceType.Query,
+            "SELECT s.* FROM [dbo].[FactSales] s INNER JOIN [dbo].[DimUnimported] u ON s.Key = u.Key",
+            ModeType.Import, "SqlMain");
+
+        // 2. Renamed table backed by SQL Query partition (e.g. Chinese display name in SSAS)
+        var renamedDim = model.AddTable("商品维表");
+        renamedDim.AddPartition("p1", PartitionSourceType.Query,
+            "-- load product table\r\nSELECT [ProductKey], [ProductName] FROM [dbo].[DimProduct] WITH (NOLOCK)",
+            ModeType.Import, "SqlMain");
+
+        // 3. Renamed view backed by Power Query M partition
+        var renamedView = model.AddTable("销售汇总视图");
+        renamedView.AddPartition("p_view", PartitionSourceType.M,
+            "let Source = Sql.Database(\"localhost\", \"SalesDW\"), Data = Source{[Schema=\"dbo\", Item=\"v_sales_summary\"]}[Data] in Data",
+            ModeType.Import);
+
+        // 4. Table from a different database with renamed display name
+        var otherDbTbl = model.AddTable("其他库订单");
+        otherDbTbl.AddPartition("p_other", PartitionSourceType.Query,
+            "SELECT * FROM [dbo].[DimStore]", ModeType.Import, "SqlOther");
+
+        // Direct match (case-insensitive)
+        Assert.Equal("FactSales", SourceImportMatcher.FindExistingTable(model, "dbo", "factsales", "SalesDW")?.Name);
+
+        // Renamed SQL partition table match
+        Assert.Equal("商品维表", SourceImportMatcher.FindExistingTable(model, "dbo", "DimProduct", "SalesDW")?.Name);
+
+        // Renamed M partition view match
+        Assert.Equal("销售汇总视图", SourceImportMatcher.FindExistingTable(model, "dbo", "v_sales_summary", "SalesDW")?.Name);
+
+        // Joined table in SQL query must NOT be falsely treated as already imported
+        Assert.Null(SourceImportMatcher.FindExistingTable(model, "dbo", "DimUnimported", "SalesDW"));
+
+        // Different database partition does NOT collide with SalesDW
+        Assert.Null(SourceImportMatcher.FindExistingTable(model, "dbo", "DimStore", "SalesDW"));
+        // Same database DOES match
+        Assert.Equal("其他库订单", SourceImportMatcher.FindExistingTable(model, "dbo", "DimStore", "OtherDW")?.Name);
+
+        // Brand-new table returns null
+        Assert.Null(SourceImportMatcher.FindExistingTable(model, "dbo", "DimBrandNew", "SalesDW"));
     }
 }

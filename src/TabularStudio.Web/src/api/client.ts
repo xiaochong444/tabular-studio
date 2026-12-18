@@ -224,7 +224,14 @@ export const api = {
   testConnectorPlugin: (providerId: string, settings: Record<string, string>) =>
     request<{ success: boolean; message: string }>(`/api/connect/plugins/${encodeURIComponent(providerId)}/test`, { method: 'POST', body: JSON.stringify(settings) }),
   browseConnectorPlugin: (providerId: string, settings: Record<string, string>) =>
-    request<{ schema: string; name: string; objectType: string; columns: { name: string; providerType: string }[] }[]>(
+    request<{
+      schema: string;
+      name: string;
+      objectType: string;
+      alreadyInModel?: boolean;
+      existingTableName?: string | null;
+      columns: { name: string; providerType: string }[];
+    }[]>(
       `/api/connect/plugins/${encodeURIComponent(providerId)}/browse`,
       { method: 'POST', body: JSON.stringify(settings) },
     ),
@@ -235,7 +242,7 @@ export const api = {
     dataSourceName?: string,
     storageMode?: string,
   ) =>
-    request<{ importedCount: number; importedTables: string[] }>(
+    request<{ importedCount: number; importedTables: string[]; skippedCount?: number; skippedTables?: string[] }>(
       `/api/connect/plugins/${encodeURIComponent(providerId)}/import-tables`,
       { method: 'POST', body: JSON.stringify({ settings, tables, useMPartition: false, dataSourceName, storageMode }) },
     ),

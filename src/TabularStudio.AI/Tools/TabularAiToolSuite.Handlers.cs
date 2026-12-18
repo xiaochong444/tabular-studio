@@ -895,16 +895,20 @@ public sealed partial class TabularAiToolSuite
                 if (!string.IsNullOrWhiteSpace(filter))
                     objs = objs.Where(o => $"{o.Schema}.{o.Name}".Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
 
-                var existingNames = new HashSet<string>(model.Tables.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
-                var payload = objs.Select(o => new
+                var payload = objs.Select(o =>
                 {
-                    fullName = $"{o.Schema}.{o.Name}",
-                    o.Schema,
-                    o.Name,
-                    o.ObjectType,
-                    alreadyInModel = existingNames.Contains(o.Name),
-                    columnCount = o.Columns.Count,
-                    columns = o.Columns.Select(c => new { c.Name, providerType = c.ProviderType, suggestedType = c.SuggestedTabularType.ToString(), c.IsNullable })
+                    var existing = SourceImportMatcher.FindExistingTable(model, o, settings, resolvedDsName);
+                    return new
+                    {
+                        fullName = $"{o.Schema}.{o.Name}",
+                        o.Schema,
+                        o.Name,
+                        o.ObjectType,
+                        alreadyInModel = existing is not null,
+                        existingTableName = existing?.Name,
+                        columnCount = o.Columns.Count,
+                        columns = o.Columns.Select(c => new { c.Name, providerType = c.ProviderType, suggestedType = c.SuggestedTabularType.ToString(), c.IsNullable })
+                    };
                 });
 
                 _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"objects={objs.Count}");
@@ -921,20 +925,40 @@ public sealed partial class TabularAiToolSuite
                 var requested = GetStringList(args, "tables");
                 var useM = GetBool(args, "useMPartition") ?? false;
 
-                List<SourceObjectSchema> selected;
+                List<SourceObjectSchema> matched;
                 if (requested.Count > 0)
                 {
                     var wanted = new HashSet<string>(requested, StringComparer.OrdinalIgnoreCase);
-                    selected = schemaObjects.Where(o => wanted.Contains(o.Name) || wanted.Contains($"{o.Schema}.{o.Name}")).ToList();
+                    matched = schemaObjects.Where(o => wanted.Contains(o.Name) || wanted.Contains($"{o.Schema}.{o.Name}")).ToList();
                 }
                 else
                 {
-                    var existingSet = new HashSet<string>(model.Tables.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
-                    selected = schemaObjects.Where(o => !existingSet.Contains(o.Name)).ToList();
+                    matched = schemaObjects.ToList();
+                }
+
+                if (matched.Count == 0)
+                    return Fail("No matching tables or views found in source database.");
+
+                var selected = new List<SourceObjectSchema>();
+                var skippedTables = new List<string>();
+                foreach (var obj in matched)
+                {
+                    var existing = SourceImportMatcher.FindExistingTable(model, obj, settings, resolvedDsName);
+                    if (existing is not null)
+                    {
+                        var label = existing.Name.Equals(obj.Name, StringComparison.OrdinalIgnoreCase)
+                            ? $"{obj.Schema}.{obj.Name}"
+                            : $"{obj.Schema}.{obj.Name} -> {existing.Name}";
+                        skippedTables.Add(label);
+                    }
+                    else
+                    {
+                        selected.Add(obj);
+                    }
                 }
 
                 if (selected.Count == 0)
-                    return Fail("No matching new tables or views found to import.");
+                    return Fail($"Duplicate import blocked: all matching table(s)/view(s) already exist in the model ({string.Join(", ", skippedTables)}).");
 
                 var imported = _workspace.Mutate($"MCP: Import {selected.Count} table(s)/view(s) from {providerId}", m =>
                 {
@@ -969,7 +993,7 @@ public sealed partial class TabularAiToolSuite
                     var createdTables = new List<object>();
                     foreach (var obj in selected)
                     {
-                        if (m.GetTable(obj.Name) is not null) continue;
+                        if (SourceImportMatcher.FindExistingTable(m, obj, settings, dsName) is not null) continue;
                         var tableGroup = obj.Name.StartsWith("Fact", StringComparison.OrdinalIgnoreCase) ? "Facts"
                             : obj.Name.StartsWith("Dim", StringComparison.OrdinalIgnoreCase) ? "Dimensions"
                             : "Imported";
@@ -1013,8 +1037,8 @@ public sealed partial class TabularAiToolSuite
                     return createdTables;
                 });
 
-                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"imported={imported.Count}");
-                return Ok(new { importedCount = imported.Count, importedTables = imported }, mutated: imported.Count > 0);
+                _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"imported={imported.Count}, skipped={skippedTables.Count}");
+                return Ok(new { importedCount = imported.Count, importedTables = imported, skippedCount = skippedTables.Count, skippedTables }, mutated: imported.Count > 0);
             }
 
             // =========================================================================

@@ -216,11 +216,16 @@ public sealed class ModelController : ControllerBase
     [HttpPost("table")]
     public IActionResult AddTable([FromBody] CreateTableRequest req)
     {
-        var table = _session.Mutate($"Add Table '{req.Name}'", m =>
+        if (string.IsNullOrWhiteSpace(req.Name))
+            return BadRequest(new { error = "表名不能为空。" });
+        if (_session.GetCurrentModel().GetTable(req.Name.Trim()) is not null)
+            return BadRequest(new { error = $"表 '{req.Name.Trim()}' 已存在于当前模型中，不能重复创建。" });
+
+        var table = _session.Mutate($"Add Table '{req.Name.Trim()}'", m =>
         {
-            var t = m.AddTable(req.Name, req.Description, req.TableGroup);
+            var t = m.AddTable(req.Name.Trim(), req.Description, req.TableGroup);
             if (!string.IsNullOrWhiteSpace(req.PartitionExpression))
-                t.AddPartition(req.Name, req.IsCalculated ? PartitionSourceType.Calculated : PartitionSourceType.M, req.PartitionExpression);
+                t.AddPartition(req.Name.Trim(), req.IsCalculated ? PartitionSourceType.Calculated : PartitionSourceType.M, req.PartitionExpression);
             return t;
         });
         return Ok(new { created = table, state = _session.GetCurrentModel() });
