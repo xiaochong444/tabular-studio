@@ -5,6 +5,7 @@ using TabularStudio.Core.Samples;
 using TabularStudio.Core.Serialization;
 using TabularStudio.Core.TomBridge;
 using TabularStudio.Core.Undo;
+using TabularStudio.Server.Services;
 using Xunit;
 
 namespace TabularStudio.Tests;
@@ -215,5 +216,30 @@ public sealed class CoreAndSerializationTests
 
         // Brand-new table returns null
         Assert.Null(SourceImportMatcher.FindExistingTable(model, "dbo", "DimBrandNew", "SalesDW"));
+    }
+
+    [Fact]
+    public void AppUpdateService_SemVerComparisonAndSha256Parsing_WorkAccurately()
+    {
+        Assert.Equal("1.0.1", AppUpdateService.NormalizeVersion("v1.0.1+abcdef123"));
+        Assert.Equal("1.2.0-rc.1", AppUpdateService.NormalizeVersion("V1.2.0-rc.1"));
+
+        Assert.True(AppUpdateService.CompareVersions("v1.0.2", "v1.0.1") > 0);
+        Assert.True(AppUpdateService.CompareVersions("v1.10.0", "v1.2.0") > 0);
+        Assert.True(AppUpdateService.CompareVersions("v2.0.0", "v1.9.9") > 0);
+        Assert.Equal(0, AppUpdateService.CompareVersions("v1.0.1", "1.0.1+build42"));
+        Assert.True(AppUpdateService.CompareVersions("1.1.0", "1.1.0-rc.1") > 0);
+        Assert.True(AppUpdateService.CompareVersions("1.1.0-rc.2", "1.1.0-rc.1") > 0);
+        Assert.True(AppUpdateService.CompareVersions("1.0.0", "1.0.1") < 0);
+
+        const string sums = """
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  TabularStudio-v1.0.0-win-x64-portable.zip
+            3d7206d0ee4165f4ce9cec12949c6c477187e409c24fbcd5418f59e77186fe03  TabularStudio-v1.0.1-win-x64-portable.zip
+            """;
+        var matched = AppUpdateService.ParseSha256ForAsset(sums, "TabularStudio-v1.0.1-win-x64-portable.zip");
+        Assert.Equal("3d7206d0ee4165f4ce9cec12949c6c477187e409c24fbcd5418f59e77186fe03", matched);
+
+        var singleHash = AppUpdateService.ParseSha256ForAsset("ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789", "any.zip");
+        Assert.Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", singleHash);
     }
 }

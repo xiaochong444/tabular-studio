@@ -80,6 +80,7 @@ public static class ServerHostFactory
         builder.Services.AddSingleton<TabularAiToolSuite>();
         builder.Services.AddSingleton<McpProtocolHandler>();
         builder.Services.AddSingleton<AiChatService>();
+        builder.Services.AddSingleton<AppUpdateService>();
 
         // Extensible Data Connector Registry
         builder.Services.AddSingleton<DataConnectorRegistry>(_ => new DataConnectorRegistry(

@@ -201,6 +201,22 @@ internal sealed class MainShellForm : Form
         HandleCreated += (_, _) => ConfigureWindowChrome();
         SizeChanged += (_, _) => OnWindowStateUpdated();
         Load += OnLoadAsync;
+
+        var updater = webApp.Services.GetRequiredService<AppUpdateService>();
+        updater.RegisterShutdownHandler(() =>
+        {
+            try
+            {
+                if (!IsDisposed && IsHandleCreated)
+                    BeginInvoke(() => Close());
+                else
+                    Application.Exit();
+            }
+            catch
+            {
+                Application.Exit();
+            }
+        });
     }
 
     private void ConfigureWindowChrome()
@@ -378,6 +394,24 @@ internal sealed class MainShellForm : Form
             {
                 if (!string.IsNullOrWhiteSpace(_webView.CoreWebView2.DocumentTitle))
                     Text = _webView.CoreWebView2.DocumentTitle;
+            };
+
+            _webView.CoreWebView2.NewWindowRequested += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Uri) &&
+                    (e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                     e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+                {
+                    e.Handled = true;
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
+                    }
+                    catch
+                    {
+                        // Ignore shell launch errors
+                    }
+                }
             };
 
             _webViewReady = true;

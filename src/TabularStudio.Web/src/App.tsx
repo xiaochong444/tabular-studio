@@ -25,8 +25,9 @@ import {
   HelpCircle,
   FilePlus2,
   Rocket,
+  ArrowUpCircle,
 } from 'lucide-react';
-import { api } from './api/client';
+import { api, type AppUpdateStatus } from './api/client';
 import { useI18n } from './i18n/I18nContext';
 import type { HelpJumpTarget } from './i18n/helpDocs';
 import { setDaxCompletionItems, setDaxModelCompatibilityLevel } from './monaco/daxLanguage';
@@ -49,6 +50,7 @@ import { BatchRenameModal, ConnectModal, CreateRelationshipModal, DeployModal, E
 import { ObjectCreationModal, type ObjectModalSpec } from './components/ObjectCreationModals';
 import { HelpModal } from './components/HelpModal';
 import { TimeIntelligenceModal } from './components/TimeIntelligenceModal';
+import { UpdateModal } from './components/UpdateModal';
 import { parseDataSourceConnection } from './components/PropertiesInspector';
 import type { MacroDefinition, SelectedItem, ServerVersionCheck, TabularColumn, TabularDataSource, TabularMeasure, WorkspaceResponse } from './types/tabular';
 
@@ -72,7 +74,8 @@ export const App: React.FC = () => {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [centerTab, setCenterTab] = useState<CenterTab>('editor');
   const [rightTab, setRightTab] = useState<RightTab>('properties');
-  const [modal, setModal] = useState<'new' | 'connect' | 'connect-import' | 'deploy' | 'open' | 'save' | 'export' | 'rename' | 'help' | 'time-intel' | 'create-rel' | null>(null);
+  const [modal, setModal] = useState<'new' | 'connect' | 'connect-import' | 'deploy' | 'open' | 'save' | 'export' | 'rename' | 'help' | 'time-intel' | 'create-rel' | 'update' | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null);
   const [objectModal, setObjectModal] = useState<ObjectModalSpec | null>(null);
   const [pendingPreviewTable, setPendingPreviewTable] = useState<string | null>(null);
   const [syncingServer, setSyncingServer] = useState(false);
@@ -184,6 +187,42 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshModel();
   }, [refreshModel]);
+
+  // Silent startup update check against GitHub Releases (respects user toggle, never noisy offline)
+  useEffect(() => {
+    let cancelled = false;
+    api.getUpdateStatus().then((st) => {
+      if (!cancelled) setUpdateStatus(st);
+    }).catch(() => {});
+
+    let shouldAutoCheck = true;
+    let includePre = false;
+    try {
+      shouldAutoCheck = localStorage.getItem('tabularstudio.autoCheckUpdates') !== 'false';
+      includePre = localStorage.getItem('tabularstudio.includePrerelease') === 'true';
+    } catch { /* ignore */ }
+
+    if (!shouldAutoCheck) return () => { cancelled = true; };
+
+    const timer = window.setTimeout(() => {
+      api.checkForUpdates(includePre).then((st) => {
+        if (cancelled) return;
+        setUpdateStatus(st);
+        if (st.updateAvailable && st.latestVersion) {
+          showToast(
+            locale === 'zh-CN'
+              ? `发现新版本 v${st.latestVersion}，点击右上角更新按钮可自动更新`
+              : `New version v${st.latestVersion} available — click Update in the top bar`,
+          );
+        }
+      }).catch(() => {});
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   // Keep DAX IntelliSense completions & Monaco compatibility level synced immediately when CL changes
   useEffect(() => {
@@ -641,6 +680,25 @@ export const App: React.FC = () => {
           </button>
           <button
             className="btn"
+            title={
+              updateStatus?.updateAvailable && updateStatus.latestVersion
+                ? (locale === 'zh-CN' ? `发现新版本 v${updateStatus.latestVersion}，点击查看并自动更新` : `Update available: v${updateStatus.latestVersion}`)
+                : (locale === 'zh-CN' ? '检查 GitHub Release 新版本并自动更新' : 'Check for updates from GitHub Releases')
+            }
+            style={
+              updateStatus?.updateAvailable
+                ? { borderColor: 'rgba(63, 185, 80, 0.7)', background: 'rgba(63, 185, 80, 0.14)', color: '#7ee787', fontWeight: 600 }
+                : undefined
+            }
+            onClick={() => setModal('update')}
+          >
+            <ArrowUpCircle size={13} color={updateStatus?.updateAvailable ? '#3fb950' : '#79c0ff'} />{' '}
+            {updateStatus?.updateAvailable && updateStatus.latestVersion
+              ? `v${updateStatus.latestVersion}`
+              : (locale === 'zh-CN' ? '更新' : 'Update')}
+          </button>
+          <button
+            className="btn"
             title="Switch Language / 切换中英文"
             onClick={toggleLocale}
             style={{ fontWeight: 600, borderColor: 'var(--accent)', color: 'var(--accent)' }}
@@ -890,6 +948,19 @@ export const App: React.FC = () => {
         </div>
         <div>
           {workspace.connectedServer ? `${t.statusLiveServer}: ${workspace.connectedServer}` : `${t.statusSource}: ${localizeDomain(model.sourceType)}`} · {t.statusMcpReady}
+          {updateStatus?.currentVersion && (
+            <>
+              {' · '}
+              <span
+                style={{ cursor: 'pointer', color: updateStatus.updateAvailable ? '#7ee787' : 'var(--text-secondary)' }}
+                title={locale === 'zh-CN' ? '点击检查更新' : 'Click to check for updates'}
+                onClick={() => setModal('update')}
+              >
+                v{updateStatus.currentVersion}
+                {updateStatus.updateAvailable && updateStatus.latestVersion ? ` → v${updateStatus.latestVersion}` : ''}
+              </span>
+            </>
+          )}
         </div>
       </footer>
 
@@ -944,6 +1015,14 @@ export const App: React.FC = () => {
       )}
       {modal === 'help' && (
         <HelpModal onClose={() => setModal(null)} onJump={handleHelpJump} />
+      )}
+      {modal === 'update' && (
+        <UpdateModal
+          initialStatus={updateStatus}
+          onStatusChange={setUpdateStatus}
+          onClose={() => setModal(null)}
+          onToast={showToast}
+        />
       )}
       {modal === 'time-intel' && (
         <TimeIntelligenceModal

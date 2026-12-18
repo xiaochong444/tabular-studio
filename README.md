@@ -43,8 +43,9 @@
 - **AI 助手与 MCP `2025-03-26` 服务端**
   - 零密钥可用内置语义助手，支持接入 OpenAI / Anthropic Claude / Azure OpenAI 及兼容接口。
   - 本地 Streamable HTTP 端点 `/mcp` 暴露 **55 个建模工具**、**7 个实时资源**与 **4 套引导提示词**，支持 Claude Code / Cursor / VS Code / Codex 一键接入，前端每 2.5 秒自动感知外部 Agent 变更并同步刷新。
-- **Windows 原生一体化桌面应用**
+- **Windows 原生一体化桌面应用与自动更新**
   - 独立打包 `TabularStudio.exe`（自包含 `.NET 10` 运行时，免装环境），采用无重复系统标题栏的一体化单顶栏设计，支持命令行与 **Power BI Desktop 外部工具**直接拉起，内建中英文双语 8 步「从零开始做一个模型」交互式帮助中心（按 `F1` 随时呼出）。
+  - **GitHub Releases 自动发现与一键更新**：启动自动检测 GitHub Releases 新版本（支持手动检查与 Pre-release 通道），实时显示下载进度、执行 **SHA256 完整性校验**并支持桌面端原子替换文件与自动重启升级。
 
 ---
 
@@ -69,7 +70,7 @@ tabulareditor/
 │   ├── TabularStudio.Desktop           # Windows WinForms + WebView2 一体化无边框桌面宿主
 │   └── TabularStudio.Web               # React 19 + TypeScript + Vite + Monaco + React Flow + VTable 前端
 └── tests/
-    └── TabularStudio.Tests             # 22 项 xUnit 单元与全链路集成测试
+    └── TabularStudio.Tests             # 23 项 xUnit 单元与全链路集成测试
 ```
 
 ---

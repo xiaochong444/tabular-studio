@@ -1244,3 +1244,8 @@ button, input, select, textarea {
 .modal-card .monaco-editor .parameter-hints-widget {
   z-index: 2500 !important;
 }
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

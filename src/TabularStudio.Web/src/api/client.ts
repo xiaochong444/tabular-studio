@@ -33,6 +33,47 @@ export interface AsAuthOptions {
   password?: string;
 }
 
+export type AppUpdateState =
+  | 'Idle'
+  | 'Checking'
+  | 'UpToDate'
+  | 'UpdateAvailable'
+  | 'Downloading'
+  | 'Verifying'
+  | 'ReadyToInstall'
+  | 'Applying'
+  | 'Error';
+
+export interface AppUpdateStatus {
+  currentVersion: string;
+  repository: string;
+  state: AppUpdateState;
+  updateAvailable: boolean;
+  canAutoApply: boolean;
+  installDirectory?: string | null;
+  latestVersion?: string | null;
+  releaseTag?: string | null;
+  releaseName?: string | null;
+  releaseUrl?: string | null;
+  releaseNotes?: string | null;
+  publishedAt?: string | null;
+  isPrerelease: boolean;
+  assetName?: string | null;
+  assetSizeBytes: number;
+  downloadUrl?: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  progressPercent: number;
+  speedBytesPerSec: number;
+  sha256Verified: boolean;
+  expectedSha256?: string | null;
+  actualSha256?: string | null;
+  downloadedZipPath?: string | null;
+  stagingDirectory?: string | null;
+  lastCheckedUtc?: string | null;
+  errorMessage?: string | null;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
@@ -377,4 +418,22 @@ export const api = {
   getAdmxTemplate: () => fetch('/api/governance/admx').then((r) => r.text()),
   getAdmlTemplate: () => fetch('/api/governance/adml').then((r) => r.text()),
   previewVpaxObfuscation: () => request<{ fileName: string; archiveSizeBytes: number; dictionaryJson: string }>('/api/vpax/obfuscation-preview'),
+
+  // Auto-Update (GitHub Releases)
+  getUpdateStatus: () => request<AppUpdateStatus>('/api/update/status'),
+  checkForUpdates: (includePrerelease = false) =>
+    request<AppUpdateStatus>('/api/update/check', {
+      method: 'POST',
+      body: JSON.stringify({ includePrerelease }),
+    }),
+  startUpdateDownload: () =>
+    request<AppUpdateStatus>('/api/update/download', { method: 'POST' }),
+  cancelUpdateDownload: () =>
+    request<AppUpdateStatus>('/api/update/cancel', { method: 'POST' }),
+  applyUpdate: () =>
+    request<{ started: boolean; message: string; logPath?: string; status: AppUpdateStatus }>('/api/update/apply', {
+      method: 'POST',
+    }),
+  openUpdateDownloadDir: () =>
+    request<{ opened: boolean; path: string }>('/api/update/open-download-dir', { method: 'POST' }),
 };
