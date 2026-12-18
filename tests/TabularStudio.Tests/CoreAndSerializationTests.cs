@@ -242,4 +242,90 @@ public sealed class CoreAndSerializationTests
         var singleHash = AppUpdateService.ParseSha256ForAsset("ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789", "any.zip");
         Assert.Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789", singleHash);
     }
+
+    [Fact]
+    public void StandaloneUpdaterExe_ReplacesPortableFilesAndCleansStaleAssets()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // Locate built TabularStudio.Updater.exe in repo (Debug or Release)
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? repoRoot = null;
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TabularStudio.slnx")))
+            {
+                repoRoot = dir.FullName;
+                break;
+            }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(repoRoot);
+
+        var debugExe = Path.Combine(repoRoot!, "src", "TabularStudio.Updater", "bin", "Debug", "net48", "TabularStudio.Updater.exe");
+        var releaseExe = Path.Combine(repoRoot!, "src", "TabularStudio.Updater", "bin", "Release", "net48", "TabularStudio.Updater.exe");
+        var updaterExe = File.Exists(releaseExe) ? releaseExe : debugExe;
+        Assert.True(File.Exists(updaterExe), $"Expected standalone updater at '{debugExe}' or '{releaseExe}'");
+
+        var sandbox = Path.Combine(Path.GetTempPath(), "TabularStudioUpdaterTest_" + Guid.NewGuid().ToString("N"));
+        var targetDir = Path.Combine(sandbox, "app");
+        var updateDir = Path.Combine(targetDir, ".update");
+        var runnerDir = Path.Combine(updateDir, "runner");
+        var stagingDir = Path.Combine(updateDir, "v1.1.0", "staging");
+        var logFile = Path.Combine(updateDir, "last-update.log");
+
+        try
+        {
+            // Seed mock existing portable installation (v1.0.1)
+            Directory.CreateDirectory(Path.Combine(targetDir, "wwwroot", "assets"));
+            File.WriteAllText(Path.Combine(targetDir, "TabularStudio.exe"), "OLD_EXE_1.0.1");
+            File.WriteAllText(Path.Combine(targetDir, "TabularStudio.Server.dll"), "OLD_DLL_1.0.1");
+            File.WriteAllText(Path.Combine(targetDir, "wwwroot", "index.html"), "OLD_INDEX");
+            File.WriteAllText(Path.Combine(targetDir, "wwwroot", "assets", "index-OLDHASH.js"), "OLD_BUNDLE");
+            File.WriteAllText(Path.Combine(targetDir, "user-custom-note.txt"), "KEEP_ME");
+
+            // Seed mock extracted new version (v1.1.0)
+            Directory.CreateDirectory(Path.Combine(stagingDir, "wwwroot", "assets"));
+            File.WriteAllText(Path.Combine(stagingDir, "TabularStudio.exe"), "NEW_EXE_1.1.0");
+            File.WriteAllText(Path.Combine(stagingDir, "TabularStudio.Server.dll"), "NEW_DLL_1.1.0");
+            File.WriteAllText(Path.Combine(stagingDir, "wwwroot", "index.html"), "NEW_INDEX");
+            File.WriteAllText(Path.Combine(stagingDir, "wwwroot", "assets", "index-NEWHASH.js"), "NEW_BUNDLE");
+
+            // Copy standalone updater into .update\runner\ exactly as AppUpdateService does
+            Directory.CreateDirectory(runnerDir);
+            var runnerExe = Path.Combine(runnerDir, "TabularStudio.Updater.exe");
+            File.Copy(updaterExe, runnerExe, overwrite: true);
+
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = runnerExe,
+                Arguments = $"--source \"{stagingDir}\" --target \"{targetDir}\" --exe \"TabularStudio.exe\" --version \"1.1.0\" --log \"{logFile}\" --headless --no-relaunch",
+                WorkingDirectory = runnerDir,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var proc = System.Diagnostics.Process.Start(psi)!;
+            Assert.True(proc.WaitForExit(15000), "Updater process timed out.");
+            Assert.Equal(0, proc.ExitCode);
+
+            // Assert new files replaced old files cleanly
+            Assert.Equal("NEW_EXE_1.1.0", File.ReadAllText(Path.Combine(targetDir, "TabularStudio.exe")));
+            Assert.Equal("NEW_DLL_1.1.0", File.ReadAllText(Path.Combine(targetDir, "TabularStudio.Server.dll")));
+            Assert.Equal("NEW_INDEX", File.ReadAllText(Path.Combine(targetDir, "wwwroot", "index.html")));
+            Assert.True(File.Exists(Path.Combine(targetDir, "wwwroot", "assets", "index-NEWHASH.js")));
+
+            // Assert obsolete hashed JS bundle was removed while user custom files remain intact
+            Assert.False(File.Exists(Path.Combine(targetDir, "wwwroot", "assets", "index-OLDHASH.js")));
+            Assert.Equal("KEEP_ME", File.ReadAllText(Path.Combine(targetDir, "user-custom-note.txt")));
+
+            // Assert completion marker and log were written
+            Assert.True(File.Exists(Path.Combine(updateDir, "update-completed.txt")));
+            Assert.True(File.Exists(logFile));
+            Assert.Contains("finished successfully", File.ReadAllText(logFile));
+        }
+        finally
+        {
+            try { if (Directory.Exists(sandbox)) Directory.Delete(sandbox, true); } catch { }
+        }
+    }
 }

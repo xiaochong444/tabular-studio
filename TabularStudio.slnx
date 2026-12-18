@@ -10,6 +10,7 @@
     <Project Path="src/TabularStudio.AI/TabularStudio.AI.csproj" />
     <Project Path="src/TabularStudio.Server/TabularStudio.Server.csproj" />
     <Project Path="src/TabularStudio.Desktop/TabularStudio.Desktop.csproj" />
+    <Project Path="src/TabularStudio.Updater/TabularStudio.Updater.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/TabularStudio.Tests/TabularStudio.Tests.csproj" />

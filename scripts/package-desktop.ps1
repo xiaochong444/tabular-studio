@@ -9,6 +9,7 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $WebDir = Join-Path $RepoRoot "src\TabularStudio.Web"
 $DesktopProj = Join-Path $RepoRoot "src\TabularStudio.Desktop\TabularStudio.Desktop.csproj"
+$UpdaterProj = Join-Path $RepoRoot "src\TabularStudio.Updater\TabularStudio.Updater.csproj"
 $DistRoot = Join-Path $RepoRoot "dist"
 $AppDir = Join-Path $DistRoot "TabularStudio-$Runtime"
 $ZipPath = Join-Path $DistRoot "TabularStudio-v$Version-$Runtime-portable.zip"
@@ -43,6 +44,16 @@ dotnet publish $DesktopProj `
 
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
+Write-Host "=== [2.5/4] Building Standalone Portable Updater (TabularStudio.Updater.exe) ===" -ForegroundColor Cyan
+dotnet build $UpdaterProj -c Release -p:Version=$Version -p:FileVersion="$NumericVersion.0" -p:AssemblyVersion="$NumericVersion.0" --nologo
+if ($LASTEXITCODE -ne 0) { throw "TabularStudio.Updater build failed with exit code $LASTEXITCODE" }
+$updaterOutDir = Join-Path $RepoRoot "src\TabularStudio.Updater\bin\Release\net48"
+Copy-Item -Path (Join-Path $updaterOutDir "TabularStudio.Updater.exe") -Destination $AppDir -Force
+$updaterCfg = Join-Path $updaterOutDir "TabularStudio.Updater.exe.config"
+if (Test-Path $updaterCfg) {
+    Copy-Item -Path $updaterCfg -Destination $AppDir -Force
+}
+
 # Clean up unnecessary debug symbols, XML IntelliSense docs, and redundant server apphost exe
 Get-ChildItem -Path $AppDir -Filter "*.pdb" -File | Remove-Item -Force -ErrorAction SilentlyContinue
 Get-ChildItem -Path $AppDir -Filter "Microsoft.Web.WebView2.*.xml" -File | Remove-Item -Force -ErrorAction SilentlyContinue
@@ -53,8 +64,10 @@ foreach ($extra in @("TabularStudio.Server.exe", "TabularStudio.Server.runtimeco
 
 # Verify critical files exist in output
 $exePath = Join-Path $AppDir "TabularStudio.exe"
+$updaterExePath = Join-Path $AppDir "TabularStudio.Updater.exe"
 $indexHtml = Join-Path $AppDir "wwwroot\index.html"
 if (-not (Test-Path $exePath)) { throw "Missing executable: $exePath" }
+if (-not (Test-Path $updaterExePath)) { throw "Missing updater executable: $updaterExePath" }
 if (-not (Test-Path $indexHtml)) { throw "Missing frontend bundle: $indexHtml" }
 
 Write-Host "=== [3/4] Generating Power BI External Tool Manifest & Quick-Start Guide ===" -ForegroundColor Cyan

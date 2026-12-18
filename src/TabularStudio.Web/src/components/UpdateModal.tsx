@@ -207,7 +207,7 @@ export const UpdateModal: React.FC<{
                 }}
               >
                 {status?.canAutoApply
-                  ? (isZh ? '桌面版 · 支持自动替换重启' : 'Desktop · Auto-Replace Ready')
+                  ? (isZh ? '绿色免安装版 · 独立升级程序就绪' : 'Portable Desktop · Standalone Updater Ready')
                   : (isZh ? 'Web/开发模式 · 支持检查与下载校验' : 'Web/Dev · Check & Download Ready')}
               </span>
             </div>
@@ -318,11 +318,18 @@ export const UpdateModal: React.FC<{
                       </span>
                     </div>
                   )}
+                  {status.state === 'ReadyToInstall' && status.canAutoApply && status.installDirectory && (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 2 }}>
+                      {isZh
+                        ? `点击下方按钮将退出主程序并由独立升级程序 (TabularStudio.Updater.exe) 原地覆盖目录 ${status.installDirectory}（失败自动回滚），完成后自动重启新版并清理 .update 临时目录。`
+                        : `Clicking below will exit the app and launch standalone TabularStudio.Updater.exe to overwrite ${status.installDirectory} (with automatic rollback on failure), then relaunch and clean up .update.`}
+                    </div>
+                  )}
                   {status.state === 'ReadyToInstall' && !status.canAutoApply && status.downloadedZipPath && (
                     <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 2 }}>
                       {isZh
-                        ? `当前运行于 Web/开发模式，更新包已下载并校验保存至：${status.downloadedZipPath}。使用桌面版 TabularStudio.exe 时点击下方按钮即可全自动替换并重启。`
-                        : `Running in Web/Dev mode. Verified package saved at: ${status.downloadedZipPath}. Launch packaged TabularStudio.exe for one-click atomic auto-replace & restart.`}
+                        ? `当前运行于 Web/开发模式，更新包已下载并校验保存至：${status.downloadedZipPath}。运行免安装桌面版 TabularStudio.exe 时会直接下载至当前程序目录 .update 并由独立升级程序 TabularStudio.Updater.exe 自动覆盖升级。`
+                        : `Running in Web/Dev mode. Verified package saved at: ${status.downloadedZipPath}. Portable TabularStudio.exe downloads into <AppDir>\\.update and launches TabularStudio.Updater.exe to overwrite in place.`}
                     </div>
                   )}
                 </div>

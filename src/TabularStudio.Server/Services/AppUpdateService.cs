@@ -100,6 +100,7 @@ public sealed partial class AppUpdateService : IDisposable
 
         CurrentVersion = DetectCurrentVersion();
         (CanAutoApply, InstallDirectory) = DetectInstallEnvironment();
+        UpdatesRootDirectory = ResolveUpdatesRootDirectory(CanAutoApply, InstallDirectory);
 
         var handler = new HttpClientHandler
         {
@@ -109,17 +110,24 @@ public sealed partial class AppUpdateService : IDisposable
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(15) };
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TabularStudio", SanitizeUaVersion(CurrentVersion)));
         _http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+
+        // Clean up temporary .update directory left behind after a previous successful self-upgrade
+        if (CanAutoApply && !string.IsNullOrWhiteSpace(InstallDirectory))
+        {
+            var dirToClean = Path.Combine(InstallDirectory, ".update");
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(2500);
+                CleanupCompletedUpdateArtifacts(dirToClean);
+            });
+        }
     }
 
     public string CurrentVersion { get; }
     public string Repository { get; }
     public bool CanAutoApply { get; }
     public string? InstallDirectory { get; }
-
-    public string UpdatesRootDirectory => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "TabularStudio",
-        "Updates");
+    public string UpdatesRootDirectory { get; }
 
     public void RegisterShutdownHandler(Action handler)
     {
@@ -448,21 +456,36 @@ public sealed partial class AppUpdateService : IDisposable
         if (!File.Exists(Path.Combine(stagingDir, "TabularStudio.exe")))
             throw new InvalidOperationException("暂存目录中缺少 TabularStudio.exe，更新包不完整。");
 
-        Directory.CreateDirectory(UpdatesRootDirectory);
-        var scriptPath = Path.Combine(UpdatesRootDirectory, "apply-update.ps1");
-        var logPath = Path.Combine(UpdatesRootDirectory, "last-update.log");
-        WriteUpdaterScript(scriptPath);
+        var installedUpdater = Path.Combine(InstallDirectory!, "TabularStudio.Updater.exe");
+        var stagedUpdater = Path.Combine(stagingDir, "TabularStudio.Updater.exe");
+        var sourceUpdater = File.Exists(stagedUpdater) ? stagedUpdater
+            : File.Exists(installedUpdater) ? installedUpdater
+            : null;
+        if (sourceUpdater is null)
+            throw new InvalidOperationException("未找到独立升级程序 TabularStudio.Updater.exe，请重新下载完整便携包。");
 
+        Directory.CreateDirectory(UpdatesRootDirectory);
+        // Copy standalone updater into .update\runner\ so it holds ZERO locks inside InstallDirectory
+        // and can safely overwrite TabularStudio.exe, all .NET 10 DLLs, and TabularStudio.Updater.exe itself!
+        var runnerDir = Path.Combine(UpdatesRootDirectory, "runner");
+        Directory.CreateDirectory(runnerDir);
+        var runnerExe = Path.Combine(runnerDir, "TabularStudio.Updater.exe");
+        File.Copy(sourceUpdater, runnerExe, overwrite: true);
+        var srcCfg = sourceUpdater + ".config";
+        if (File.Exists(srcCfg))
+            File.Copy(srcCfg, runnerExe + ".config", overwrite: true);
+
+        var logPath = Path.Combine(UpdatesRootDirectory, "last-update.log");
         bool needsElevation = !HasDirectoryWriteAccess(InstallDirectory!);
         var pid = Environment.ProcessId;
-        var psArgs = $"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{scriptPath}\" -ParentPid {pid} -SourceDir \"{stagingDir}\" -TargetDir \"{InstallDirectory}\" -ExeName \"TabularStudio.exe\" -TargetVersion \"{targetVersion}\" -LogFile \"{logPath}\"";
+        var updaterArgs = $"--pid {pid} --source \"{stagingDir}\" --target \"{InstallDirectory}\" --exe \"TabularStudio.exe\" --version \"{targetVersion}\" --log \"{logPath}\"";
 
         var psi = new ProcessStartInfo
         {
-            FileName = "powershell.exe",
-            Arguments = psArgs,
-            UseShellExecute = true,
-            WindowStyle = ProcessWindowStyle.Hidden
+            FileName = runnerExe,
+            Arguments = updaterArgs,
+            WorkingDirectory = runnerDir,
+            UseShellExecute = true
         };
         if (needsElevation)
             psi.Verb = "runas";
@@ -476,9 +499,9 @@ public sealed partial class AppUpdateService : IDisposable
             lock (_gate)
             {
                 _state = UpdateState.ReadyToInstall;
-                _errorMessage = $"启动更新程序失败：{ex.Message}";
+                _errorMessage = $"启动独立升级程序失败：{ex.Message}";
             }
-            throw new InvalidOperationException($"启动更新程序失败：{ex.Message}", ex);
+            throw new InvalidOperationException($"启动独立升级程序失败：{ex.Message}", ex);
         }
 
         // Allow HTTP 200 response to flush cleanly to the UI before exiting the desktop shell
@@ -493,7 +516,7 @@ public sealed partial class AppUpdateService : IDisposable
                 _lifetime.StopApplication();
         });
 
-        return (true, $"正在应用 v{targetVersion} 更新并自动重启 TabularStudio...", logPath);
+        return (true, $"已启动独立升级程序，正在覆盖升级至 v{targetVersion} 并自动重启 TabularStudio...", logPath);
     }
 
     public string OpenDownloadDirectory()
@@ -783,6 +806,46 @@ public sealed partial class AppUpdateService : IDisposable
         return (isDesktopExe && !isDevBuildDir, dir);
     }
 
+    private static string ResolveUpdatesRootDirectory(bool canAutoApply, string? installDir)
+    {
+        // Portable-first: keep temporary download & updater runner inside <AppDir>\.update\
+        // whenever the portable folder is writable; fall back to %LOCALAPPDATA% if read-only (e.g. Program Files).
+        if (canAutoApply && !string.IsNullOrWhiteSpace(installDir) && HasDirectoryWriteAccess(installDir))
+            return Path.Combine(installDir, ".update");
+
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "TabularStudio",
+            "Updates");
+    }
+
+    private static void CleanupCompletedUpdateArtifacts(string updateDir)
+    {
+        try
+        {
+            var marker = Path.Combine(updateDir, "update-completed.txt");
+            if (!File.Exists(marker)) return;
+
+            for (int i = 0; i < 6; i++)
+            {
+                try
+                {
+                    if (Directory.Exists(updateDir))
+                        Directory.Delete(updateDir, recursive: true);
+                    return;
+                }
+                catch
+                {
+                    Thread.Sleep(400);
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal
+        }
+    }
+
     private static bool HasDirectoryWriteAccess(string dir)
     {
         try
@@ -796,88 +859,6 @@ public sealed partial class AppUpdateService : IDisposable
         {
             return false;
         }
-    }
-
-    private static void WriteUpdaterScript(string scriptPath)
-    {
-        const string ps = """
-param(
-    [int]$ParentPid,
-    [string]$SourceDir,
-    [string]$TargetDir,
-    [string]$ExeName = "TabularStudio.exe",
-    [string]$TargetVersion = "",
-    [string]$LogFile = ""
-)
-
-$ErrorActionPreference = "Stop"
-
-function Write-Log([string]$msg) {
-    $line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg"
-    if (-not [string]::IsNullOrWhiteSpace($LogFile)) {
-        Add-Content -Path $LogFile -Value $line -Encoding UTF8
-    }
-}
-
-try {
-    Write-Log "=== Starting TabularStudio Auto-Update to v$TargetVersion ==="
-    Write-Log "ParentPid=$ParentPid | SourceDir=$SourceDir | TargetDir=$TargetDir"
-
-    if ($ParentPid -gt 0) {
-        $deadline = (Get-Date).AddSeconds(30)
-        while ((Get-Date) -lt $deadline) {
-            $proc = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
-            if (-not $proc) { break }
-            Start-Sleep -Milliseconds 300
-        }
-        $stillRunning = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
-        if ($stillRunning) {
-            Write-Log "Process $ParentPid still running after timeout, stopping gracefully..."
-            Stop-Process -Id $ParentPid -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Milliseconds 800
-        }
-    }
-
-    # Extra grace period for WebView2 child handles to detach cleanly
-    Start-Sleep -Milliseconds 700
-
-    # Clean old hashed frontend bundles so obsolete JS/CSS files do not accumulate
-    $oldAssets = Join-Path $TargetDir "wwwroot\assets"
-    if (Test-Path $oldAssets) {
-        Remove-Item -Path $oldAssets -Recurse -Force -ErrorAction SilentlyContinue
-    }
-
-    Write-Log "Copying updated files via robocopy..."
-    & robocopy "$SourceDir" "$TargetDir" /E /R:10 /W:1 /NP /NFL /NDL | Out-Null
-    $rc = $LASTEXITCODE
-    Write-Log "Robocopy finished with exit code $rc"
-    if ($rc -ge 8) {
-        throw "Robocopy failed with exit code $rc"
-    }
-
-    $targetExe = Join-Path $TargetDir $ExeName
-    if (-not (Test-Path $targetExe)) {
-        throw "Updated executable missing at $targetExe"
-    }
-
-    Write-Log "Relaunching $targetExe..."
-    Start-Process -FilePath $targetExe -WorkingDirectory $TargetDir
-    Write-Log "=== Update completed successfully ==="
-}
-catch {
-    Write-Log "ERROR: $($_.Exception.Message)"
-    try {
-        Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
-        [System.Windows.MessageBox]::Show(
-            "TabularStudio 自动更新失败：$($_.Exception.Message)`n日志路径：$LogFile",
-            "TabularStudio Updater",
-            "OK",
-            "Error") | Out-Null
-    } catch {}
-    exit 1
-}
-""";
-        File.WriteAllText(scriptPath, ps, new UTF8Encoding(false));
     }
 
     private static string BuildGitHubErrorMessage(int statusCode, string? reason) => statusCode switch
