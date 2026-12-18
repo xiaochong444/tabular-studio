@@ -57,10 +57,11 @@ jobs:
           npm ci
           npm run build
 
-      - name: Run full xUnit test suite
+      - name: Build solution & run full xUnit test suite
         shell: pwsh
         run: |
-          dotnet test TabularStudio.slnx -c Release --nologo --verbosity normal
+          dotnet build TabularStudio.slnx -c Release --nologo
+          dotnet test TabularStudio.slnx -c Release --no-build --nologo --verbosity normal
 
       - name: Package self-contained Windows x64 Desktop App & SHA256
         shell: pwsh

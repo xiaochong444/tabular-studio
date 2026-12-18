@@ -265,6 +265,22 @@ public sealed class CoreAndSerializationTests
         var debugExe = Path.Combine(repoRoot!, "src", "TabularStudio.Updater", "bin", "Debug", "net48", "TabularStudio.Updater.exe");
         var releaseExe = Path.Combine(repoRoot!, "src", "TabularStudio.Updater", "bin", "Release", "net48", "TabularStudio.Updater.exe");
         var updaterExe = File.Exists(releaseExe) ? releaseExe : debugExe;
+        if (!File.Exists(updaterExe))
+        {
+            var updaterProj = Path.Combine(repoRoot!, "src", "TabularStudio.Updater", "TabularStudio.Updater.csproj");
+            var buildPsi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "dotnet",
+                Arguments = $"build \"{updaterProj}\" -c Release --nologo",
+                WorkingDirectory = repoRoot!,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using var buildProc = System.Diagnostics.Process.Start(buildPsi)!;
+            Assert.True(buildProc.WaitForExit(60000), "Building TabularStudio.Updater timed out.");
+            Assert.Equal(0, buildProc.ExitCode);
+            updaterExe = releaseExe;
+        }
         Assert.True(File.Exists(updaterExe), $"Expected standalone updater at '{debugExe}' or '{releaseExe}'");
 
         var sandbox = Path.Combine(Path.GetTempPath(), "TabularStudioUpdaterTest_" + Guid.NewGuid().ToString("N"));

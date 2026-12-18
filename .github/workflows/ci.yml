@@ -38,4 +38,5 @@ jobs:
       - name: Restore, build & run xUnit tests
         shell: pwsh
         run: |
-          dotnet test TabularStudio.slnx -c Release --nologo --verbosity normal
+          dotnet build TabularStudio.slnx -c Release --nologo
+          dotnet test TabularStudio.slnx -c Release --no-build --nologo --verbosity normal
