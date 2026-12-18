@@ -1,0 +1,41 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: src/TabularStudio.Web/package-lock.json
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install frontend dependencies & build Web UI
+        working-directory: src/TabularStudio.Web
+        shell: pwsh
+        run: |
+          npm ci
+          npm run build
+
+      - name: Restore, build & run xUnit tests
+        shell: pwsh
+        run: |
+          dotnet test TabularStudio.slnx -c Release --nologo --verbosity normal

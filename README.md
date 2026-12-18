@@ -1,6 +1,13 @@
 # TabularStudio
 
+[![Release](https://img.shields.io/github/v/release/xiaochong444/tabular-studio?display_name=tag&color=2ea8ff)](https://github.com/xiaochong444/tabular-studio/releases/latest)
+[![CI](https://github.com/xiaochong444/tabular-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaochong444/tabular-studio/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/platform-Windows%20x64-0078d4)](https://github.com/xiaochong444/tabular-studio/releases/latest)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512bd4)](https://dotnet.microsoft.com/)
+
 **TabularStudio** 是一款面向 **SQL Server Analysis Services (SSAS)**、**Power BI Desktop / Premium**、**Microsoft Fabric** 与 **Azure Analysis Services (AAS)** 的全功能中英双语语义模型集成开发环境（Semantic Model IDE）。
+
+> 📦 **直接下载 Windows 桌面免安装便携版**：前往 [GitHub Releases](https://github.com/xiaochong444/tabular-studio/releases/latest) 下载 `TabularStudio-v1.0.0-win-x64-portable.zip`（内置独立 `.NET 10` 运行时，解压双击 `TabularStudio.exe` 即可运行）。
 
 基于 **.NET 10** + **React 19 / TypeScript / Monaco / React Flow / VisActor VTable** + **Windows WebView2** 构建，提供与 Tabular Editor 3 齐平的语义建模体验，并原生内置 **MCP (`2025-03-26`) 协议服务端** 与 **AI 建模助手**。
 
@@ -14,9 +21,12 @@
   - 12 类 TOM 对象分组属性面板，全下拉结构化控件（零原生 `<select>` / `window.prompt`），内置 **18 种格式预设 + 实时预览**的格式字符串选择器。
 - **可视化星型关系图（React Flow）**
   - 支持自由拖拽排布并按模型持久化坐标、一键星型布局、左右双侧列句柄拖拽连线、自动最近侧正交路由与清晰 `1 → *` / `1 ↔ *` 箭头标注，以及画布/表/连线右键快捷操作。
-- **专业 DAX / M 编辑器与时间智能向导**
-  - Monaco 语法高亮、实时词法/语义诊断、15 项一键快速重构、离线 DAX 格式化（`Ctrl+Shift+F`）、批量 DAX 脚本（`DEFINE MEASURE`）与单步 **DAX 调试器**（调用树 / 步入步过 / 动态筛选上下文 / 监视表达式）。
+- **专业 DAX / M 编辑器、兼容级别联动速查与时间智能向导**
+  - Monaco 语法高亮、实时词法/语义诊断、15 项一键快速重构、离线 DAX 格式化（`Ctrl+Shift+F`）、批量 DAX 脚本（`DEFINE MEASURE`）与单步 **DAX 调试器**（调用树 / 步入步过 / 动态筛选上下文 / 监视表达式）；新建度量值/计算列/计算项/DAX UDF/分区/共享表达式弹窗全覆盖 Monaco 智能提示。
+  - **兼容级别联动 DAX 函数速查手册与常用片段**：内置 65+ 核心 DAX 函数与 20+ 常用片段（支持自定义片段持久化），自动关联当前模型 `CompatibilityLevel`（1200–1702）隐藏超纲高版本函数并提供 `DAX109` 兼容诊断与 Monaco 悬浮文档。
   - 内置 **时间智能向导（Time Intelligence Wizard）**：一键批量生成 `YTD / MTD / QTD / PY / YoY / YoY% / PM / MoM / MoM% / MAT` 度量值或通用 **时间智能计算组（Calculation Group）**。
+- **本地 / 远程 SSAS 多模式登录认证**
+  - 连接与部署弹窗均支持 **Windows 集成认证**、**Windows 账号密码登录（Win32 NetOnly / NTLM 跨机远程 TCP 2383 SSAS）**、**HTTP `msmdpump.dll` / Power BI / AAS 账号密码连接** 与 **自定义连接字符串**；凭据仅驻留会话内存不落盘，状态栏与日志自动脱敏。
 - **存储模式配置（Import / DirectQuery / Dual / Direct Lake）**
   - 支持模型级、表级、多表批量与分区级存储模式配置；数据源导入表/视图向导可直接选择存储模式导入。
   - TOM 浏览器与关系图以彩色徽章直觉区分 **`DQ`**（橙色 DirectQuery）、**`Dual`**（紫色混合）、**`DL`**（青色 Direct Lake）。
@@ -59,7 +69,7 @@ tabulareditor/
 │   ├── TabularStudio.Desktop           # Windows WinForms + WebView2 一体化无边框桌面宿主
 │   └── TabularStudio.Web               # React 19 + TypeScript + Vite + Monaco + React Flow + VTable 前端
 └── tests/
-    └── TabularStudio.Tests             # 20 项 xUnit 单元与全链路集成测试
+    └── TabularStudio.Tests             # 21 项 xUnit 单元与全链路集成测试
 ```
 
 ---
@@ -101,7 +111,10 @@ powershell -ExecutionPolicy Bypass -File scripts\package-desktop.ps1 -Version "1
 打包产物位于 `dist/` 目录（已加入 `.gitignore`）：
 - `dist\TabularStudio-win-x64\TabularStudio.exe`：免安装独立桌面主程序
 - `dist\TabularStudio-v1.0.0-win-x64-portable.zip`：便携版压缩包（约 67 MB，含 `.NET 10` 独立运行时）
+- `dist\TabularStudio-v1.0.0-win-x64-portable.zip.sha256` / `dist\SHA256SUMS.txt`：SHA256 完整性校验文件
 - `dist\TabularStudio-win-x64\Register-PowerBI-ExternalTool.ps1`：以管理员运行即可注册为 Power BI Desktop 外部工具
+
+> 🚀 **自动发布 GitHub Release**：推送任意 `v*.*.*` 标签（如 `git tag -a v1.0.0 -m "Release v1.0.0" && git push origin v1.0.0`）或在 GitHub Actions 手动触发 `Release Windows Desktop App`，将自动运行全量测试、打包便携 ZIP + SHA256 并发布至 GitHub Releases。
 
 支持命令行直接启动并加载目标：
 

@@ -30,13 +30,14 @@ if (Test-Path $AppDir) {
 }
 New-Item -ItemType Directory -Path $AppDir -Force | Out-Null
 
+$NumericVersion = ($Version -split '-')[0]
 dotnet publish $DesktopProj `
     -c Release `
     -r $Runtime `
     --self-contained true `
     -p:Version=$Version `
-    -p:FileVersion="$Version.0" `
-    -p:AssemblyVersion="$Version.0" `
+    -p:FileVersion="$NumericVersion.0" `
+    -p:AssemblyVersion="$NumericVersion.0" `
     -p:PublishSingleFile=false `
     -o $AppDir
 
@@ -125,9 +126,17 @@ TabularStudio v$Version ($Runtime) — Semantic Model IDE
 [System.IO.File]::WriteAllText((Join-Path $AppDir "README.txt"), $readmeText, [System.Text.UTF8Encoding]::new($false))
 
 if (-not $SkipZip) {
-    Write-Host "=== [4/4] Creating Portable ZIP Archive ===" -ForegroundColor Cyan
+    Write-Host "=== [4/4] Creating Portable ZIP Archive & SHA256 Checksums ===" -ForegroundColor Cyan
     if (Test-Path $ZipPath) { Remove-Item -Path $ZipPath -Force }
     Compress-Archive -Path "$AppDir\*" -DestinationPath $ZipPath -CompressionLevel Optimal
+
+    $zipHash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $zipName = Split-Path -Leaf $ZipPath
+    $shaLine = "$zipHash  $zipName"
+    $shaFile = "$ZipPath.sha256"
+    $sumsFile = Join-Path $DistRoot "SHA256SUMS.txt"
+    [System.IO.File]::WriteAllText($shaFile, "$shaLine`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($sumsFile, "$shaLine`n", [System.Text.UTF8Encoding]::new($false))
 }
 
 $exeSizeMB = [Math]::Round((Get-Item $exePath).Length / 1MB, 2)
@@ -139,4 +148,5 @@ Write-Host "  Executable : $exePath ($exeSizeMB MB)"
 if (Test-Path $ZipPath) {
     $zipSizeMB = [Math]::Round((Get-Item $ZipPath).Length / 1MB, 1)
     Write-Host "  PortableZip: $ZipPath ($zipSizeMB MB)"
+    Write-Host "  SHA256     : $zipHash"
 }
