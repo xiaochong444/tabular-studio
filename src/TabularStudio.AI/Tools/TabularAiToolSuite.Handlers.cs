@@ -6,6 +6,7 @@ using TabularStudio.Bpa.Optimizer;
 using TabularStudio.Bpa.Rules;
 using TabularStudio.Bpa.VertiPaq;
 using TabularStudio.Connectivity.Abstractions;
+using TabularStudio.Connectivity.AnalysisServices;
 using TabularStudio.Core.Model;
 using TabularStudio.Core.Serialization;
 using TabularStudio.Core.TomBridge;
@@ -1415,13 +1416,17 @@ public sealed partial class TabularAiToolSuite
                 if (result.Success && execute)
                 {
                     _workspace.SetConnectedServer(connInfo, dbName);
-                    _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
+                    _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel, syncModelCompatibilityLevel: true);
                 }
 
-                object? refreshJob = null;
+                RefreshJobRecord? refreshJob = null;
                 if (result.Success && execute && autoRefresh)
                 {
                     refreshJob = await _queryService.TriggerRefreshAsync(connInfo, dbName, null, RefreshType.Full, ct);
+                    if (refreshJob.Status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _workspace.UpdateServerBaseline(refreshJob.NewServerLastSchemaUpdateUtc, refreshJob.NewServerCompatibilityLevel);
+                    }
                 }
 
                 _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{connInfo.ToSafeDisplayString()}/{dbName} execute={execute}");
@@ -1440,7 +1445,7 @@ public sealed partial class TabularAiToolSuite
                 var result = OfficialTomBridge.SaveMetadataToServer(model, connInfo, dbName, force);
                 if (result.Success)
                 {
-                    _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
+                    _workspace.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel, syncModelCompatibilityLevel: true);
                 }
                 _auditLog.Record(surface, "ToolCall", toolName, result.Success ? "Succeeded" : "Failed", $"{connInfo.ToSafeDisplayString()}/{dbName}");
                 return result.Success || result.RequiresConfirmation ? Ok(result) : Fail(result.Message);
@@ -1455,6 +1460,10 @@ public sealed partial class TabularAiToolSuite
                 var tableName = GetStr(args, "tableName");
                 var rt = Enum.TryParse<RefreshType>(GetStr(args, "refreshType"), true, out var parsedRt) ? parsedRt : RefreshType.Full;
                 var job = await _queryService.TriggerRefreshAsync(connInfo, model.DatabaseName, tableName, rt, ct);
+                if (job.Status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase))
+                {
+                    _workspace.UpdateServerBaseline(job.NewServerLastSchemaUpdateUtc, job.NewServerCompatibilityLevel);
+                }
                 _auditLog.Record(surface, "ToolCall", toolName, "Succeeded", $"{tableName ?? "(Model)"} {rt}");
                 return Ok(job);
             }

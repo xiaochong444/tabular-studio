@@ -111,6 +111,10 @@ public sealed class ConnectivityController : ControllerBase
 
         var rt = Enum.TryParse<RefreshType>(req.RefreshType, true, out var parsed) ? parsed : RefreshType.Full;
         var job = await _queryService.TriggerRefreshAsync(conn, _session.GetCurrentModel().DatabaseName, req.TableName, rt, ct);
+        if (job.Status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase))
+        {
+            _session.UpdateServerBaseline(job.NewServerLastSchemaUpdateUtc, job.NewServerCompatibilityLevel);
+        }
         return Ok(job);
     }
 
@@ -129,7 +133,7 @@ public sealed class ConnectivityController : ControllerBase
         if (result.Success && req.Execute)
         {
             _session.SetConnectedServer(conn, req.DatabaseName);
-            _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
+            _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel, syncModelCompatibilityLevel: true);
         }
         return Ok(result);
     }
@@ -145,7 +149,7 @@ public sealed class ConnectivityController : ControllerBase
         var result = OfficialTomBridge.SaveMetadataToServer(model, conn, model.DatabaseName, req?.Force ?? false);
         if (result.Success)
         {
-            _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel);
+            _session.UpdateServerBaseline(result.NewServerLastSchemaUpdateUtc, result.NewServerCompatibilityLevel, syncModelCompatibilityLevel: true);
         }
         return Ok(result);
     }

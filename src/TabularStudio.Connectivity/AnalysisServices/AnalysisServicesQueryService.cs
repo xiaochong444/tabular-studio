@@ -19,7 +19,9 @@ public sealed record RefreshJobRecord(
     string Status,
     DateTimeOffset StartedAt,
     DateTimeOffset? CompletedAt,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    DateTime? NewServerLastSchemaUpdateUtc = null,
+    int? NewServerCompatibilityLevel = null);
 
 /// <summary>
 /// Real ADOMD.NET execution service for DAX queries, table data preview, and DMV inspection
@@ -120,6 +122,9 @@ public sealed class AnalysisServicesQueryService
             var target = string.IsNullOrWhiteSpace(tableName) ? databaseName : $"{databaseName}.{tableName}";
             try
             {
+                DateTime? afterRefreshUtc = null;
+                int? afterRefreshCompat = null;
+
                 AsConnectionCredentials.RunWithCredentials(connInfo, () =>
                 {
                     using var server = new Microsoft.AnalysisServices.Tabular.Server();
@@ -147,9 +152,26 @@ public sealed class AnalysisServicesQueryService
                     }
 
                     db.Model.SaveChanges();
+
+                    // Refresh advances SSAS db.LastUpdate; capture the updated server timestamp & CL
+                    // so subsequent SaveMetadataToServer() calls do not falsely trigger concurrent schema conflicts.
+                    server.Refresh(true);
+                    var afterDb = server.Databases.FindByName(databaseName) ?? db;
+                    afterDb.Refresh(false);
+                    afterRefreshUtc = OfficialTomBridge.GetServerModifiedUtc(afterDb);
+                    afterRefreshCompat = afterDb.CompatibilityLevel;
                 });
 
-                var completed = new RefreshJobRecord(id, target, refreshType, "Succeeded", started, DateTimeOffset.UtcNow, null);
+                var completed = new RefreshJobRecord(
+                    id,
+                    target,
+                    refreshType,
+                    "Succeeded",
+                    started,
+                    DateTimeOffset.UtcNow,
+                    null,
+                    afterRefreshUtc,
+                    afterRefreshCompat);
                 _jobs.Insert(0, completed);
                 return completed;
             }

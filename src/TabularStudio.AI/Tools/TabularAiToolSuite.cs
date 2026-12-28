@@ -46,7 +46,7 @@ public interface IWorkspaceModelAccessor
     AsConnectionInfo? GetConnectionInfo();
     void SetConnectedServer(string? connectedServer, string? databaseName = null);
     void SetConnectedServer(AsConnectionInfo? connectionInfo, string? databaseName = null);
-    void UpdateServerBaseline(DateTime? lastSchemaUpdateUtc, int? serverCompatibilityLevel);
+    void UpdateServerBaseline(DateTime? lastSchemaUpdateUtc, int? serverCompatibilityLevel, bool syncModelCompatibilityLevel = false);
     void SetModel(TabularModel model, string? connectedServer = null);
     void SetModel(TabularModel model, AsConnectionInfo? connectionInfo);
     T Mutate<T>(string description, Func<TabularModel, T> action);

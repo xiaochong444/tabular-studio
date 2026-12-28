@@ -59,19 +59,32 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
             {
                 _model.DatabaseName = databaseName;
                 _model.ServerName = _connectedServer;
+                if (connectionInfo is not null)
+                    _model.SourceType = ModelSourceType.Database;
             }
             _version++;
         }
     }
 
-    public void UpdateServerBaseline(DateTime? lastSchemaUpdateUtc, int? serverCompatibilityLevel)
+    public void UpdateServerBaseline(DateTime? lastSchemaUpdateUtc, int? serverCompatibilityLevel, bool syncModelCompatibilityLevel = false)
     {
         lock (_gate)
         {
+            bool changed = false;
             if (lastSchemaUpdateUtc.HasValue)
+            {
                 _model.ServerLastSchemaUpdateUtc = lastSchemaUpdateUtc;
+                changed = true;
+            }
             if (serverCompatibilityLevel.HasValue)
+            {
                 _model.ServerCompatibilityLevel = serverCompatibilityLevel;
+                if (syncModelCompatibilityLevel && serverCompatibilityLevel.Value > 0)
+                    _model.CompatibilityLevel = serverCompatibilityLevel.Value;
+                changed = true;
+            }
+            if (changed)
+                _version++;
         }
     }
 
@@ -118,6 +131,7 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
         {
             var prev = _undo.Undo();
             if (prev is null) return false;
+            PreserveLiveServerBaseline(prev, _model);
             _model = prev;
             _version++;
             return true;
@@ -130,10 +144,21 @@ public sealed class WorkspaceSession : IWorkspaceModelAccessor
         {
             var next = _undo.Redo();
             if (next is null) return false;
+            PreserveLiveServerBaseline(next, _model);
             _model = next;
             _version++;
             return true;
         }
+    }
+
+    private void PreserveLiveServerBaseline(TabularModel restored, TabularModel current)
+    {
+        if (_connectionInfo is null) return;
+        restored.ServerName = current.ServerName;
+        restored.DatabaseName = current.DatabaseName;
+        restored.ServerLastSchemaUpdateUtc = current.ServerLastSchemaUpdateUtc;
+        restored.ServerCompatibilityLevel = current.ServerCompatibilityLevel;
+        restored.SourceType = current.SourceType;
     }
 
     public void NotifyModelMutated(string reason)

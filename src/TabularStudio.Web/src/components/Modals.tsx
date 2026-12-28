@@ -1279,15 +1279,15 @@ export const DeployModal: React.FC<{
     setAuthMode(nextMode);
   };
 
-  const checkServer = async () => {
+  const checkServer = async (preserveLogs = false) => {
     setBusy('check');
     try {
       const dbs = await api.listDatabases(server.trim(), buildAuth());
       setExistingDbs(dbs.map((d) => ({ name: d.name, compatibilityLevel: d.compatibilityLevel })));
-      setLogs([]);
+      if (!preserveLogs) setLogs([]);
     } catch (e) {
       setExistingDbs(null);
-      setLogs([{ ok: false, text: e instanceof Error ? e.message : String(e) }]);
+      if (!preserveLogs) setLogs([{ ok: false, text: e instanceof Error ? e.message : String(e) }]);
     } finally {
       setBusy(null);
     }
@@ -1351,7 +1351,7 @@ export const DeployModal: React.FC<{
       setDeploySucceeded(true);
       await onDeployed();
       onToast(res.message);
-      await checkServer();
+      await checkServer(true);
     } catch (e) {
       setLogs([{ ok: false, text: e instanceof Error ? e.message : String(e) }]);
     } finally {
@@ -1370,6 +1370,7 @@ export const DeployModal: React.FC<{
       ]);
       if (ref.status === 'Succeeded') {
         setDeploySucceeded(true);
+        await onDeployed();
         onToast(t.deployStep2Ok);
       }
     } catch (e) {
@@ -1403,7 +1404,7 @@ export const DeployModal: React.FC<{
             <span className="prop-label">{t.deployServerLabel}</span>
             <div style={{ display: 'flex', gap: 6 }}>
               <input className="input" style={{ flex: 1 }} value={server} onChange={(e) => setServer(e.target.value)} placeholder="localhost, 192.168.1.100 or powerbi://..." />
-              <button className="btn" disabled={busy !== null || !server.trim()} onClick={checkServer}>
+              <button className="btn" disabled={busy !== null || !server.trim()} onClick={() => void checkServer(false)}>
                 {t.deployCheckServer}
               </button>
             </div>

@@ -170,7 +170,7 @@ public static class OfficialTomBridge
         return JsonScripter.ScriptCreateOrReplace(db);
     }
 
-    private static DateTime GetServerModifiedUtc(Database db)
+    public static DateTime GetServerModifiedUtc(Database db)
     {
         var schemaUtc = db.LastSchemaUpdate.ToUniversalTime();
         var updateUtc = db.LastUpdate.ToUniversalTime();
@@ -193,10 +193,10 @@ public static class OfficialTomBridge
             serverSchemaUtc.HasValue &&
             serverSchemaUtc.Value > model.ServerLastSchemaUpdateUtc.Value.AddSeconds(1);
 
-        if (isSchemaOutdated)
+        if (isSchemaOutdated && serverSchemaUtc.HasValue && model.ServerLastSchemaUpdateUtc.HasValue)
         {
             reasons.Add(
-                $"Server database '{liveDb!.Name}' was modified at {serverSchemaUtc.Value:yyyy-MM-dd HH:mm:ss} UTC, which is newer than your local baseline ({model.ServerLastSchemaUpdateUtc!.Value:yyyy-MM-dd HH:mm:ss} UTC).");
+                $"Server database '{liveDb!.Name}' was modified at {serverSchemaUtc.Value:yyyy-MM-dd HH:mm:ss} UTC, which is newer than your local baseline ({model.ServerLastSchemaUpdateUtc.Value:yyyy-MM-dd HH:mm:ss} UTC).");
         }
 
         bool isCompatLower =
@@ -213,7 +213,7 @@ public static class OfficialTomBridge
             serverMaxCl.HasValue &&
             model.CompatibilityLevel > serverMaxCl.Value;
 
-        if (isCompatCapped)
+        if (isCompatCapped && serverMaxCl.HasValue)
         {
             reasons.Add(
                 $"Local model CompatibilityLevel ({model.CompatibilityLevel}) exceeds server maximum supported level ({serverMaxCl.Value}) and will be capped to {serverMaxCl.Value}.");
@@ -325,6 +325,7 @@ public static class OfficialTomBridge
 
             server.Refresh(true);
             var afterDb = server.Databases.FindByName(targetDbName);
+            afterDb?.Refresh(false);
             return new DeploymentResult(
                 true,
                 $"Deployed '{targetDbName}' to '{conn.ToSafeDisplayString()}' successfully.",
@@ -402,6 +403,7 @@ public static class OfficialTomBridge
 
             server.Refresh(true);
             var afterSaveDb = server.Databases.FindByName(targetDbName) ?? liveDb;
+            afterSaveDb.Refresh(false);
             return new DeploymentResult(
                 true,
                 $"Saved metadata changes to '{targetDbName}' on '{conn.ToSafeDisplayString()}' in {sw.ElapsedMilliseconds}ms (loaded table data preserved).",

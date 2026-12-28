@@ -222,6 +222,10 @@ public sealed class AdvancedOperationsController : ControllerBase
 
         var job = await _asQuery.TriggerRefreshAsync(conn, _session.GetCurrentModel().DatabaseName,
             profile.TableOverrides.FirstOrDefault()?.TableName, profile.DefaultRefreshType, ct);
+        if (job.Status.Equals("Succeeded", StringComparison.OrdinalIgnoreCase))
+        {
+            _session.UpdateServerBaseline(job.NewServerLastSchemaUpdateUtc, job.NewServerCompatibilityLevel);
+        }
         return Ok(job);
     }
 

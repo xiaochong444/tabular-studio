@@ -344,4 +344,42 @@ public sealed class CoreAndSerializationTests
             try { if (Directory.Exists(sandbox)) Directory.Delete(sandbox, true); } catch { }
         }
     }
+
+    [Fact]
+    public void WorkspaceSession_SyncsServerBaselineAndPreservesItAcrossUndoRedo()
+    {
+        var session = new WorkspaceSession();
+        var t1 = new DateTime(2026, 12, 28, 6, 0, 0, DateTimeKind.Utc);
+        var t2 = new DateTime(2026, 12, 28, 6, 5, 0, DateTimeKind.Utc);
+        var t3 = new DateTime(2026, 12, 28, 6, 6, 0, DateTimeKind.Utc);
+
+        // Simulate connecting/deploying a CL 1702 sample model to an SSAS 1600 server
+        session.SetConnectedServer(AsConnectionInfo.FromInput("localhost"), "DemoDb");
+        session.UpdateServerBaseline(t1, 1600, syncModelCompatibilityLevel: true);
+
+        Assert.Equal(t1, session.GetCurrentModel().ServerLastSchemaUpdateUtc);
+        Assert.Equal(1600, session.GetCurrentModel().ServerCompatibilityLevel);
+        Assert.Equal(1600, session.GetCurrentModel().CompatibilityLevel);
+        Assert.Equal(ModelSourceType.Database, session.GetCurrentModel().SourceType);
+
+        // User edits a measure
+        session.Mutate("Edit measure", m => m.GetTable("Sales")!.AddMeasure("TempCheck", "1"));
+
+        // Deploy & subsequent auto-refresh advance server timestamps (t2 -> t3)
+        long vBefore = session.Version;
+        session.UpdateServerBaseline(t2, 1600, syncModelCompatibilityLevel: true);
+        Assert.True(session.Version > vBefore);
+        session.UpdateServerBaseline(t3, 1600);
+        Assert.Equal(t3, session.GetCurrentModel().ServerLastSchemaUpdateUtc);
+
+        // Undoing or redoing must NEVER rewind the server timestamp baseline back to t1
+        Assert.True(session.Undo());
+        Assert.Equal(t3, session.GetCurrentModel().ServerLastSchemaUpdateUtc);
+        Assert.Equal(1600, session.GetCurrentModel().ServerCompatibilityLevel);
+        Assert.Equal("DemoDb", session.GetCurrentModel().DatabaseName);
+
+        Assert.True(session.Redo());
+        Assert.Equal(t3, session.GetCurrentModel().ServerLastSchemaUpdateUtc);
+        Assert.Equal(1600, session.GetCurrentModel().ServerCompatibilityLevel);
+    }
 }

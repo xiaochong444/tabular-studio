@@ -71,7 +71,7 @@ tabulareditor/
 │   ├── TabularStudio.Updater           # 独立便携升级程序（TabularStudio.Updater.exe，原地覆盖 + 失败回滚）
 │   └── TabularStudio.Web               # React 19 + TypeScript + Vite + Monaco + React Flow + VTable 前端
 └── tests/
-    └── TabularStudio.Tests             # 24 项 xUnit 单元与全链路集成测试
+    └── TabularStudio.Tests             # 25 项 xUnit 单元与全链路集成测试
 ```
 
 ---

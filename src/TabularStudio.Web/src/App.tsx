@@ -523,6 +523,7 @@ export const App: React.FC = () => {
       try {
         showToast(locale === 'zh-CN' ? `正在刷新表 ${tableName} (${refreshType})...` : `Refreshing ${tableName} (${refreshType})...`);
         const job = await api.refreshModel(tableName, refreshType);
+        if (job.status === 'Succeeded') await refreshModel();
         showToast(
           job.status === 'Succeeded'
             ? (locale === 'zh-CN' ? `✓ 表 ${tableName} 刷新完成 (${refreshType})` : `✓ Refreshed ${tableName} (${refreshType})`)
